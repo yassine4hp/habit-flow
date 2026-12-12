@@ -1,43 +1,45 @@
 <!doctype html>
-<html lang="en" dir="ltr">
+<html lang="en" dir="ltr" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="HabitFlow — a premium multilingual habit tracking dashboard."
+      content=" Tracki Rask — a premium multilingual habit tracking dashboard."
     />
     <meta name="theme-color" content="#090b0d" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
     <link rel="manifest" href="./manifest.json" />
-    <title>HabitFlow — Habit Tracker</title>
+    <title>Tracki Rask</title>
     <link rel="stylesheet" href="blue.css" />
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- Supabase JS v2.119.0 (MIT); pinned local browser UMD build. -->
+    <script src="js/vendor/supabase-js-2.119.0.js"></script>
     <script src="js/app.js" defer></script>
+    <script src="js/finance-tracker.js" defer></script>
   </head>
   <body>
+    <div
+      class="connection-status"
+      id="connection-status"
+      role="status"
+      aria-live="polite"
+      data-i18n="offlineMode"
+      hidden
+    >
+      Offline Mode
+    </div>
 
   <!-- =========================
        AUTH SCREEN
   ========================== -->
   <section class="auth-screen" id="auth-screen">
 
-    <button
-  class="auth-theme-toggle"
-  id="auth-theme-toggle"
-  type="button"
-  aria-label="Switch theme"
->
-  <span id="auth-theme-icon">🌙</span>
-</button>
-
     <!-- LEFT SIDE -->
     <div class="auth-showcase">
 
-      <a class="auth-brand" href="#" aria-label="HabitFlow">
+      <a class="auth-brand" href="#" aria-label="Tracki Rask">
         <span class="auth-brand__mark">✦</span>
-        <span>Habit<span>Flow</span></span>
-      </a>
+        <span>Tracki Rask</span>      </a>
 
       <div class="auth-showcase__content">
 
@@ -434,7 +436,7 @@
           </button>
 
           <p class="auth-terms">
-            By creating an account, you agree to use HabitFlow responsibly.
+            By creating an account, you agree to use Tracki Rask responsibly.
           </p>
 
           <p
@@ -559,7 +561,7 @@
   <h2>Reset your password</h2>
 
   <p>
-    Enter the email associated with your HabitFlow account.
+    Enter the email associated with your Tracki Rask account.
   </p>
 
   <form
@@ -621,7 +623,7 @@
   <h2>Create a new password</h2>
 
   <p>
-    Choose a strong password for your HabitFlow account.
+    Choose a strong password for your Tracki Rask account.
   </p>
 
   <form
@@ -705,14 +707,14 @@
 
 
     <footer class="auth-footer">
-      © 2026 HabitFlow. All rights reserved.
+      © 2026 Tracki Rask. All rights reserved.
     </footer>
 
   </section>
 
 
   <!-- =========================
-      HABITFLOW APP
+      TRACKI RASK APP
   ========================== -->
   <div
     class="app-shell"
@@ -726,12 +728,11 @@
           <span class="brand__mark" aria-hidden="true"
             ><span></span><span></span><span></span
           ></span>
-          <span class="brand__name">Habit<span>Flow</span></span>
+          <span class="brand__name">Tracki Rask</span>
         </div>
 
-        <nav class="nav-menu">
-          <p class="nav-menu__label" data-i18n="menu">Menu</p>
-          <a class="nav-link active" href="#dashboard" aria-current="page">
+        <nav class="nav-menu" data-i18n-aria="primaryNavigation" aria-label="Primary navigation">
+          <a class="nav-link" href="#dashboard">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="3" y="3" width="7" height="7" rx="2"></rect>
               <rect x="14" y="3" width="7" height="7" rx="2"></rect>
@@ -740,7 +741,7 @@
             </svg>
             <span data-i18n="dashboard">Dashboard</span>
           </a>
-          <a class="nav-link" href="#today-habits">
+          <a class="nav-link active" href="#today-habits" aria-current="page">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M9 11l3 3L22 4"></path>
               <path
@@ -749,6 +750,14 @@
             </svg>
             <span data-i18n="habits">Habits</span>
           </a>
+
+          <a class="nav-link tracker-nav-link" href="#habit-tracker">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+              <path d="M8 8h8M8 12h8M8 16h5"></path>
+            </svg>
+            <span data-i18n="monthlyTracker">Monthly Tracker</span>
+          </a>
           <a class="nav-link" href="#analytics">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 19V9"></path>
@@ -756,8 +765,23 @@
               <path d="M16 19v-7"></path>
               <path d="M22 19V3"></path>
             </svg>
-            <span data-i18n="analytics">Analytics</span>
+            <span data-i18n="habitAnalytics">Habit Analytics</span>
           </a>
+          <a class="nav-link tracker-nav-link" href="#finance-tracker">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="4" y="5" width="16" height="14" rx="2"></rect>
+              <path d="M8 9h8M8 13h5"></path>
+            </svg>
+            <span data-i18n="finance">Finance</span>
+          </a>
+          <div class="nav-submenu" data-i18n-aria="financeSections" aria-label="Finance sections">
+            <a class="nav-link nav-link--sub tracker-nav-link" href="#finance-transactions-section"><span class="nav-submenu__dot"></span><span data-i18n="transactions">Transactions</span></a>
+            <a class="nav-link nav-link--sub tracker-nav-link" href="#finance-categories-section"><span class="nav-submenu__dot"></span><span data-i18n="spendingAnalytics">Spending Analytics</span></a>
+          </div>
+          <button class="nav-link" id="open-settings-nav" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.4 2.5 2.8.4.8 2.7 2.3 1.7-1.1 2.6 1.1 2.6-2.3 1.7-.8 2.7-2.8.4L12 21l-1.4-2.5-2.8-.4-.8-2.7-2.3-1.7 1.1-2.6-1.1-2.6L7 6.3l.8-2.7 2.8-.4L12 3z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+            <span data-i18n="settings">Settings</span>
+          </button>
           <button
   class="nav-link install-app-btn"
   id="install-app-btn"
@@ -769,7 +793,7 @@
     <path d="M7 10l5 5 5-5"></path>
     <path d="M5 21h14"></path>
   </svg>
-  <span>Install App</span>
+  <span data-i18n="installApp">Install App</span>
 </button>
         </nav>
 
@@ -798,6 +822,7 @@
             class="icon-button profile__more"
             id="open-settings-button"
             type="button"
+            data-i18n-aria="openSettings"
             aria-label="Open settings"
           >
             •••
@@ -809,6 +834,7 @@
         class="sidebar-overlay"
         id="sidebar-overlay"
         type="button"
+        data-i18n-aria="closeNavigation"
         aria-label="Close navigation"
       ></button>
 
@@ -818,6 +844,7 @@
             class="icon-button mobile-menu-button"
             id="mobile-menu-button"
             type="button"
+            data-i18n-aria="openNavigation"
             aria-label="Open navigation"
             aria-controls="sidebar"
             aria-expanded="false"
@@ -829,19 +856,16 @@
 
           <div class="topbar__copy">
             <p class="eyebrow" data-i18n="overview">Daily overview</p>
-            <h1 data-i18n="greeting">Good Morning 👋</h1>
+            <h1 data-i18n="habits">Habits</h1>
             <p data-i18n="motivation">Build consistency, one day at a time.</p>
           </div>
 
           <div class="topbar__actions">
-            <button
-  class="theme-toggle"
-  id="theme-toggle"
-  type="button"
-  aria-label="Switch theme"
->
-  <span id="theme-icon">🌙</span>
-</button>
+            <label class="dashboard-search" data-i18n-aria="searchHabits" aria-label="Search habits">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg>
+              <input id="habit-search" type="search" placeholder="Search..." autocomplete="off" />
+            </label>
+            <div class="header-avatar" id="header-avatar" aria-hidden="true">AR</div>
             <div class="language" id="language">
               <button
                 class="language__trigger"
@@ -878,16 +902,6 @@
               </div>
             </div>
 
-            <button
-              class="button button--primary"
-              id="manage-habits-button"
-              type="button"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 5v14M5 12h14"></path>
-              </svg>
-              <span data-i18n="manageHabits">Manage Habits</span>
-            </button>
           </div>
         </header>
 
@@ -969,18 +983,10 @@
         </section>
 
         <section class="panel habits-panel" id="today-habits">
-          <div class="section-heading">
-            <div>
-              <h2 data-i18n="todaysHabits">Today's Habits</h2>
-              <p data-i18n="habitsSubtitle">
-                Small actions, meaningful progress.
-              </p>
-            </div>
-            <span class="section-heading__badge" id="today-tasks-count">
-              0 tasks
-            </span>
+          <div class="habit-toolbar">
+            <div class="habit-filters" id="habit-filters" role="tablist" data-i18n-aria="habitFilters" aria-label="Habit filters"></div>
+            <button class="button button--primary habit-add-button" id="habit-add-button" type="button"><span aria-hidden="true">+</span> <span data-i18n="addHabit">Add Habit</span></button>
           </div>
-
           <div class="habit-list" id="habit-list"></div>
         </section>
 
@@ -1056,6 +1062,19 @@
         </section>
 
         <section class="panel analytics-panel" id="analytics">
+          <div class="reference-analytics-grid">
+            <article class="reference-chart-card completion-card">
+              <h2 data-i18n="habitCompletionLast30Days">Habit Completion (Last 30 Days)</h2>
+              <div id="completion-chart" class="completion-chart" aria-label="Habit completion over the last 30 days"></div>
+            </article>
+            <article class="reference-chart-card category-card">
+              <h2 data-i18n="habitsByCategory">Habits by Category</h2>
+              <div class="category-chart-layout">
+                <div id="category-donut" class="category-donut" aria-label="Habits by category"><div><strong id="category-total">0</strong><span data-i18n="habitsCount">Habits</span></div></div>
+                <div id="category-legend" class="category-legend"></div>
+              </div>
+            </article>
+          </div>
           <div class="section-heading">
             <div>
               <p class="eyebrow">Performance insights</p>
@@ -1123,11 +1142,80 @@
           </div>
         </section>
 
+        <section class="finance-view" id="finance-tracker" hidden>
+          <header class="finance-header">
+            <div>
+              <p class="eyebrow finance-eyebrow">Finance Tracker</p>
+              <h1>Finance Overview</h1>
+              <p>Track your money, understand your spending, and stay in control.</p>
+            </div>
+            <button class="button button--finance" id="add-transaction-button" type="button">
+              <span aria-hidden="true">+</span> Add Transaction
+            </button>
+          </header>
+
+          <section class="finance-kpis" aria-label="Finance summary">
+            <article class="finance-kpi"><span class="finance-kpi__label">Balance</span><strong id="finance-balance">0 DH</strong><small>Current balance</small></article>
+            <article class="finance-kpi"><span class="finance-kpi__label">Income</span><strong id="finance-income">0 DH</strong><small>This month</small></article>
+            <article class="finance-kpi"><span class="finance-kpi__label">Expenses</span><strong id="finance-expenses">0 DH</strong><small>This month</small></article>
+            <article class="finance-kpi"><span class="finance-kpi__label">Savings</span><strong id="finance-savings">0 DH</strong><small>This month</small></article>
+          </section>
+
+          <div class="finance-layout">
+            <section class="panel finance-transactions-panel" id="finance-transactions-section">
+              <div class="section-heading"><div><p class="eyebrow finance-eyebrow">Your activity</p><h2>Recent Transactions</h2></div><span class="section-heading__badge" id="finance-transaction-count">0 transactions</span></div>
+              <div id="finance-transactions" class="finance-transactions" aria-live="polite"></div>
+            </section>
+
+            <section class="panel finance-category-panel" id="finance-categories-section">
+              <div class="section-heading"><div><p class="eyebrow finance-eyebrow">Where it goes</p><h2>Spending by Category</h2></div></div>
+              <div id="finance-categories" class="finance-categories"></div>
+            </section>
+          </div>
+
+          <section class="panel finance-overview-panel">
+            <div class="section-heading"><div><p class="eyebrow finance-eyebrow">Last six months</p><h2>Money Overview</h2></div><span class="finance-legend"><i class="income-dot"></i>Income <i class="expense-dot"></i>Expenses</span></div>
+            <div id="finance-chart" class="finance-chart" aria-label="Monthly income and expenses chart"></div>
+          </section>
+        </section>
+
         <footer class="footer">
-          <p>© 2026 HabitFlow</p>
+          <p>© 2026 Tracki Rask</p>
           <p data-i18n="footerNote">Designed for steady progress.</p>
         </footer>
       </main>
+    </div>
+    <div class="modal-overlay finance-modal-overlay" id="transaction-modal" aria-hidden="true">
+      <div class="modal-card finance-modal-card" role="dialog" aria-modal="true" aria-labelledby="transaction-modal-title">
+        <div class="modal-header"><div><p class="eyebrow finance-eyebrow">Finance Tracker</p><h2 id="transaction-modal-title">Add Transaction</h2></div><button class="icon-button" id="close-transaction-modal" type="button" aria-label="Close">×</button></div>
+        <form class="finance-form" id="transaction-form">
+          <fieldset class="finance-type"><legend>Type</legend><label><input type="radio" name="transaction-type" value="income" checked> <span>Income</span></label><label><input type="radio" name="transaction-type" value="expense"> <span>Expense</span></label></fieldset>
+          <div class="finance-form-grid">
+            <label class="form-field"><span>Amount</span><input id="transaction-amount" type="number" min="0.01" step="0.01" placeholder="500" required></label>
+            <label class="form-field"><span>Category</span><select id="transaction-category" required></select></label>
+            <label class="form-field finance-form-full"><span>Description</span><input id="transaction-description" type="text" maxlength="80" placeholder="Restaurant"></label>
+            <label class="form-field"><span>Date</span><input id="transaction-date" type="date" required></label>
+          </div>
+          <p class="finance-form-error" id="transaction-form-error" role="alert" hidden></p>
+          <div class="finance-form-actions"><button class="button" id="cancel-transaction" type="button">Cancel</button><button class="button button--finance" id="submit-transaction" type="submit">Add Transaction</button></div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-overlay finance-modal-overlay" id="finance-delete-modal" aria-hidden="true">
+      <div class="modal-card confirm-modal-card finance-delete-modal-card" role="dialog" aria-modal="true" aria-labelledby="finance-delete-title">
+        <div class="modal-header">
+          <h2 id="finance-delete-title">Delete Transaction?</h2>
+          <button class="icon-button" id="close-finance-delete-modal" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body">
+          <p class="confirm-message" id="finance-delete-message">Are you sure you want to delete this transaction?</p>
+          <p class="finance-delete-transaction-name" id="finance-delete-transaction-name" hidden></p>
+          <div class="confirm-actions">
+            <button class="button" id="cancel-finance-delete" type="button">Cancel</button>
+            <button class="button button--finance" id="confirm-finance-delete" type="button">Delete</button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="modal-overlay" id="manage-habits-modal" aria-hidden="true">
       <div
@@ -1138,14 +1226,15 @@
       >
         <div class="modal-header">
           <div>
-            <p class="eyebrow">Habit settings</p>
-            <h2 id="manage-habits-title">Manage Habits</h2>
+            <p class="eyebrow" data-i18n="habitSettings">Habit settings</p>
+            <h2 id="manage-habits-title" data-i18n="manageHabits">Manage Habits</h2>
           </div>
 
           <button
             class="icon-button"
             id="close-manage-habits"
             type="button"
+            data-i18n-aria="close"
             aria-label="Close"
           >
             ✕
@@ -1160,19 +1249,20 @@
             id="add-habit-button"
             type="button"
           >
-            + Add Habit
+            + <span data-i18n="addHabit">Add Habit</span>
           </button>
           <form class="habit-form" id="habit-form" hidden>
             <div class="habit-form__header">
               <div>
-                <p class="eyebrow">New habit</p>
-                <h3>Add Habit</h3>
+                <p class="eyebrow" id="habit-form-eyebrow">New habit</p>
+                <h3 id="habit-form-title">Add Habit</h3>
               </div>
 
               <button
                 class="icon-button"
                 id="cancel-habit-form"
                 type="button"
+                data-i18n-aria="cancel"
                 aria-label="Cancel"
               >
                 ✕
@@ -1181,116 +1271,128 @@
 
             <div class="habit-form__grid">
               <label class="form-field">
-                <span>Habit name</span>
+                <span data-i18n="habitName">Habit name</span>
 
                 <input
                   id="habit-name"
                   type="text"
                   maxlength="40"
                   placeholder="Example: Morning walk"
+                  data-i18n-placeholder="habitNamePlaceholder"
                   required
                 />
               </label>
 
               <label class="form-field">
-                <span>Target</span>
+                <span data-i18n="target">Target</span>
 
                 <input
                   id="habit-target"
                   type="text"
                   maxlength="40"
                   placeholder="Example: 30 minutes"
+                  data-i18n-placeholder="targetPlaceholder"
                   required
                 />
               </label>
 
               <label class="form-field">
-                <span>Time</span>
+                <span data-i18n="time">Time</span>
 
                 <input id="habit-time" type="time" />
               </label>
 
               <label class="form-field">
-                <span>Icon</span>
+                <span data-i18n="icon">Icon</span>
 
                 <select id="habit-icon">
-                  <option value="✦">✦ Focus</option>
-                  <option value="↗">↗ Activity</option>
-                  <option value="▤">▤ Reading</option>
-                  <option value="◒">◒ Wellness</option>
-                  <option value="✓">✓ General</option>
+                  <option value="✦" data-i18n="iconFocus">✦ Focus</option>
+                  <option value="↗" data-i18n="iconActivity">↗ Activity</option>
+                  <option value="▤" data-i18n="iconReading">▤ Reading</option>
+                  <option value="◒" data-i18n="iconWellness">◒ Wellness</option>
+                  <option value="✓" data-i18n="iconGeneral">✓ General</option>
                 </select>
               </label>
 
               <label class="form-field">
-                <span>Color</span>
+                <span data-i18n="color">Color</span>
 
                 <select id="habit-color">
-                  <option value="green">Green</option>
-                  <option value="violet">Violet</option>
-                  <option value="amber">Amber</option>
-                  <option value="blue">Blue</option>
-                  <option value="pink">Pink</option>
+                  <option value="green" data-i18n="colorGreen">Green</option>
+                  <option value="violet" data-i18n="colorViolet">Violet</option>
+                  <option value="amber" data-i18n="colorAmber">Amber</option>
+                  <option value="blue" data-i18n="colorBlue">Blue</option>
+                  <option value="pink" data-i18n="colorPink">Pink</option>
                 </select>
               </label>
               <label class="form-field">
-                <span>Schedule</span>
+                <span data-i18n="schedule">Schedule</span>
 
                 <select id="habit-schedule">
-                  <option value="everyday">Every day</option>
-                  <option value="weekdays">Weekdays</option>
-                  <option value="custom">Custom days</option>
+                  <option value="everyday" data-i18n="everyDay">Every day</option>
+                  <option value="weekdays" data-i18n="weekdays">Weekdays</option>
+                  <option value="custom" data-i18n="customDays">Custom days</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span data-i18n="categoryLabel">Category</span>
+                <select id="habit-category">
+                  <option value="Health" data-i18n="categoryHealth">Health</option>
+                  <option value="Learning" data-i18n="categoryLearning">Learning</option>
+                  <option value="Productivity" data-i18n="categoryProductivity">Productivity</option>
+                  <option value="Mindfulness" data-i18n="categoryMindfulness">Mindfulness</option>
+                  <option value="Other" data-i18n="categoryOther">Other</option>
                 </select>
               </label>
             </div>
             <div class="custom-days" id="custom-days" hidden>
-              <span class="custom-days__label">Choose days</span>
+              <span class="custom-days__label" data-i18n="chooseDays">Choose days</span>
 
               <div class="custom-days__options">
                 <label>
                   <input type="checkbox" value="1" />
-                  <span>Mon</span>
+                  <span data-i18n="dayMon">Mon</span>
                 </label>
 
                 <label>
                   <input type="checkbox" value="2" />
-                  <span>Tue</span>
+                  <span data-i18n="dayTue">Tue</span>
                 </label>
 
                 <label>
                   <input type="checkbox" value="3" />
-                  <span>Wed</span>
+                  <span data-i18n="dayWed">Wed</span>
                 </label>
 
                 <label>
                   <input type="checkbox" value="4" />
-                  <span>Thu</span>
+                  <span data-i18n="dayThu">Thu</span>
                 </label>
 
                 <label>
                   <input type="checkbox" value="5" />
-                  <span>Fri</span>
+                  <span data-i18n="dayFri">Fri</span>
                 </label>
 
                 <label>
                   <input type="checkbox" value="6" />
-                  <span>Sat</span>
+                  <span data-i18n="daySat">Sat</span>
                 </label>
 
                 <label>
                   <input type="checkbox" value="0" />
-                  <span>Sun</span>
+                  <span data-i18n="daySun">Sun</span>
                 </label>
               </div>
             </div>
 
             <div class="habit-form__actions">
               <button class="button" id="cancel-habit-button" type="button">
-                Cancel
+                <span data-i18n="cancel">Cancel</span>
               </button>
 
               <button class="button button--primary" type="submit">
-                Save Habit
+                <span data-i18n="saveHabit">Save Habit</span>
               </button>
             </div>
           </form>
@@ -1328,7 +1430,7 @@
               <div>
                 <h3 data-i18n="profile">Profile</h3>
                 <p data-i18n="profileDescription">
-                  Personalize your HabitFlow experience.
+                  Personalize your Tracki Rask experience.
                 </p>
               </div>
             </div>
@@ -1344,7 +1446,7 @@
               <div>
                 <strong id="settings-name-preview"> Yassine </strong>
 
-                <span data-i18n="habitflowUser"> HabitFlow user </span>
+                <span data-i18n="habitenerUser"> Tracki Rask user </span>
               </div>
             </div>
 
@@ -1365,7 +1467,7 @@
                 <div>
                   <h3 data-i18n="preferences">Preferences</h3>
                   <p data-i18n="preferencesDescription">
-                    Customize how HabitFlow works for you.
+                    Customize how Tracki Rask works for you.
                   </p>
                 </div>
               </div>
@@ -1399,7 +1501,7 @@
               <div>
                 <h3 data-i18n="dataManagement">Data Management</h3>
                 <p data-i18n="dataManagementDescription">
-                  Backup or restore your HabitFlow data.
+                  Backup or restore your Tracki Rask data.
                 </p>
               </div>
             </div>
@@ -1445,7 +1547,7 @@
   <div class="settings-section__heading">
     <div>
       <h3>Account</h3>
-      <p>Manage your current HabitFlow session.</p>
+      <p>Manage your current Tracki Rask session.</p>
     </div>
   </div>
 

@@ -1,7 +1,8 @@
+
 {
-  "name": "Habit Tracker",
-  "short_name": "Habits",
-  "description": "Track your daily habits and build consistency.",
+  "name": "Tracki Rask",
+  "short_name": "Tracki Rask",
+  "description": "Track your habits, manage your money, and build consistency every day.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0b0b0b",

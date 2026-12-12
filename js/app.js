@@ -1,7 +1,8 @@
 "use strict";
 
 const SUPABASE_URL = "https://lclsjhqdprftbnfvvlac.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_mVuwXWL431eWOWxPZQhXsQ_4c9G8jS-";
+const SUPABASE_PUBLISHABLE_KEY =
+  "sb_publishable_mVuwXWL431eWOWxPZQhXsQ_4c9G8jS-";
 
 const supabaseClient = supabase.createClient(
   SUPABASE_URL,
@@ -17,6 +18,7 @@ const supabaseClient = supabase.createClient(
 
 const authScreen = document.getElementById("auth-screen");
 const appShell = document.getElementById("app-shell");
+const connectionStatus = document.getElementById("connection-status");
 
 const showLoginButton = document.getElementById("show-login");
 const showSignupButton = document.getElementById("show-signup");
@@ -37,7 +39,9 @@ const forgotPasswordEmail = document.getElementById("forgot-password-email");
 const forgotPasswordSubmit = document.getElementById("forgot-password-submit");
 
 const forgotPasswordError = document.getElementById("forgot-password-error");
-const forgotPasswordSuccess = document.getElementById("forgot-password-success");
+const forgotPasswordSuccess = document.getElementById(
+  "forgot-password-success",
+);
 
 const newPasswordView = document.getElementById("new-password-view");
 const newPasswordForm = document.getElementById("new-password-form");
@@ -48,33 +52,67 @@ const newPasswordError = document.getElementById("new-password-error");
 const newPasswordSuccess = document.getElementById("new-password-success");
 
 async function checkExistingSession() {
-  const rememberMe =
-    localStorage.getItem("habitflow-remember-me") === "true";
+  const rememberMe = localStorage.getItem("habitflow-remember-me") === "true";
 
   const sessionOnly =
     sessionStorage.getItem("habitflow-session-only") === "true";
 
-  const {
-    data: { session },
-  } = await supabaseClient.auth.getSession();
+  try {
+    const {
+      data: { session },
+      error,
+    } = await supabaseClient.auth.getSession();
 
-  if (session && !rememberMe && !sessionOnly) {
-    await supabaseClient.auth.signOut();
+    if (error) console.error("Session check error:", error);
 
+    if (session && !rememberMe && !sessionOnly) {
+      if (navigator.onLine) {
+        const { error: signOutError } = await supabaseClient.auth.signOut();
+        if (signOutError) throw signOutError;
+      }
+
+      authScreen.hidden = false;
+      appShell.hidden = true;
+      showLoginView();
+      if (!navigator.onLine) {
+        showAuthError(
+          loginError,
+          translations[currentLanguage].offlineAccessUnavailable,
+        );
+      }
+      return;
+    }
+
+    if (session) {
+      authScreen.hidden = true;
+      appShell.hidden = false;
+    } else {
+      authScreen.hidden = false;
+      appShell.hidden = true;
+      showLoginView();
+      if (!navigator.onLine) {
+        showAuthError(
+          loginError,
+          translations[currentLanguage].offlineAccessUnavailable,
+        );
+      } else if (error) {
+        showAuthError(
+          loginError,
+          error.message || "Unable to check your saved session.",
+        );
+      }
+    }
+  } catch (error) {
+    console.error("Session check failed:", error);
     authScreen.hidden = false;
     appShell.hidden = true;
     showLoginView();
-
-    return;
-  }
-
-  if (session) {
-    authScreen.hidden = true;
-    appShell.hidden = false;
-  } else {
-    authScreen.hidden = false;
-    appShell.hidden = true;
-    showLoginView();
+    showAuthError(
+      loginError,
+      !navigator.onLine
+        ? translations[currentLanguage].offlineAccessUnavailable
+        : error.message || "Unable to check your saved session.",
+    );
   }
 }
 
@@ -173,6 +211,8 @@ forgotPasswordForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  if (!requireOnlineForAuth(forgotPasswordError)) return;
+
   forgotPasswordSubmit.disabled = true;
   forgotPasswordSubmit.querySelector("span").textContent = "Sending...";
 
@@ -188,23 +228,20 @@ forgotPasswordForm.addEventListener("submit", async (event) => {
     forgotPasswordSuccess.textContent =
       "Password reset email sent. Check your inbox.";
     forgotPasswordSuccess.hidden = false;
-
   } catch (error) {
     console.error("Forgot password error:", error);
 
     forgotPasswordError.textContent =
       error.message || "Unable to send password reset email.";
     forgotPasswordError.hidden = false;
-
   } finally {
     forgotPasswordSubmit.disabled = false;
-    forgotPasswordSubmit.querySelector("span").textContent =
-      "Send reset email";
+    forgotPasswordSubmit.querySelector("span").textContent = "Send reset email";
   }
 });
 
 // =========================================================
-// HABITFLOW AUTH — SIGN UP + OTP
+// TRACKI RASK AUTH — SIGN UP + OTP
 // =========================================================
 
 const signupNameInput = document.getElementById("signup-name");
@@ -232,6 +269,15 @@ let pendingVerificationEmail = "";
 function showAuthError(element, message) {
   element.textContent = message;
   element.hidden = false;
+}
+
+function requireOnlineForAuth(errorElement) {
+  if (navigator.onLine) return true;
+  showAuthError(
+    errorElement,
+    translations[currentLanguage].authConnectionRequired,
+  );
+  return false;
 }
 
 function clearAuthError(element) {
@@ -281,6 +327,8 @@ newPasswordForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  if (!requireOnlineForAuth(newPasswordError)) return;
+
   newPasswordSubmit.disabled = true;
   newPasswordSubmit.querySelector("span").textContent = "Updating...";
 
@@ -309,11 +357,7 @@ newPasswordForm.addEventListener("submit", async (event) => {
 
       showLoginView();
 
-      window.history.replaceState(
-        {},
-        document.title,
-        window.location.pathname
-      );
+      window.history.replaceState({}, document.title, window.location.pathname);
     }, 1800);
   } catch (error) {
     console.error("Update password error:", error);
@@ -328,7 +372,7 @@ newPasswordForm.addEventListener("submit", async (event) => {
 });
 
 // =========================================================
-// HABITFLOW AUTH — LOGIN
+// TRACKI RASK AUTH — LOGIN
 // =========================================================
 
 const loginEmailInput = document.getElementById("login-email");
@@ -349,28 +393,29 @@ loginForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  if (!requireOnlineForAuth(loginError)) return;
+
   loginButton.disabled = true;
   loginButton.querySelector("span").textContent = "Signing in...";
 
   try {
     const rememberMe = document.getElementById("remember-me").checked;
-    const { data, error } =
-      await supabaseClient.auth.signInWithPassword({
-        email,
-        password,
-      });
+    const { data, error } = await supabaseClient.auth.signInWithPassword({
+      email,
+      password,
+    });
 
     if (error) {
       throw error;
     }
 
     if (rememberMe) {
-  localStorage.setItem("habitflow-remember-me", "true");
-  sessionStorage.removeItem("habitflow-session-only");
-} else {
-  localStorage.setItem("habitflow-remember-me", "false");
-  sessionStorage.setItem("habitflow-session-only", "true");
-}
+      localStorage.setItem("habitflow-remember-me", "true");
+      sessionStorage.removeItem("habitflow-session-only");
+    } else {
+      localStorage.setItem("habitflow-remember-me", "false");
+      sessionStorage.setItem("habitflow-session-only", "true");
+    }
 
     console.log("Logged in ✅", data.user?.email);
 
@@ -381,20 +426,20 @@ loginForm.addEventListener("submit", async (event) => {
   } catch (error) {
     console.error("Login error:", error);
 
-    showAuthError(
-      loginError,
-      error.message || "Invalid email or password.",
-    );
+    showAuthError(loginError, error.message || "Invalid email or password.");
   } finally {
     loginButton.disabled = false;
     loginButton.querySelector("span").textContent = "Sign In";
   }
 });
 
-
 async function logoutUser() {
+  const wasOnline = navigator.onLine;
+
   try {
-    const { error } = await supabaseClient.auth.signOut();
+    const { error } = await supabaseClient.auth.signOut(
+      wasOnline ? undefined : { scope: "local" },
+    );
 
     if (error) {
       throw error;
@@ -411,18 +456,15 @@ async function logoutUser() {
     showLoginView();
     window.scrollTo(0, 0);
 
+    if (!wasOnline) {
+      showToast(translations[currentLanguage].offlineLocalSignOut);
+    }
+
     console.log("Logged out ✅");
   } catch (error) {
     console.error("Logout error:", error);
   }
 }
-
-
-
-    
-
- 
-
 
 // =========================================================
 // CREATE ACCOUNT
@@ -455,6 +497,8 @@ signupForm.addEventListener("submit", async (event) => {
     showAuthError(signupError, "Passwords do not match.");
     return;
   }
+
+  if (!requireOnlineForAuth(signupError)) return;
 
   signupButton.disabled = true;
   signupButton.querySelector("span").textContent = "Creating account...";
@@ -496,7 +540,6 @@ signupForm.addEventListener("submit", async (event) => {
   }
 });
 
-
 // =========================================================
 // VERIFY OTP
 // =========================================================
@@ -523,6 +566,8 @@ verificationForm.addEventListener("submit", async (event) => {
     );
     return;
   }
+
+  if (!requireOnlineForAuth(verificationError)) return;
 
   verifyCodeButton.disabled = true;
   verifyCodeButton.querySelector("span").textContent = "Verifying...";
@@ -560,7 +605,6 @@ verificationForm.addEventListener("submit", async (event) => {
   }
 });
 
-
 // =========================================================
 // RESEND OTP
 // =========================================================
@@ -575,6 +619,8 @@ resendCodeButton.addEventListener("click", async () => {
     );
     return;
   }
+
+  if (!requireOnlineForAuth(verificationError)) return;
 
   resendCodeButton.disabled = true;
   resendCodeButton.textContent = "Sending...";
@@ -608,7 +654,6 @@ resendCodeButton.addEventListener("click", async () => {
   }
 });
 
-
 // =========================================================
 // BACK FROM OTP
 // =========================================================
@@ -627,6 +672,25 @@ const translations = {
     dashboard: "Dashboard",
     habits: "Habits",
     analytics: "Analytics",
+    monthlyTracker: "Monthly Tracker",
+    habitAnalytics: "Habit Analytics",
+    finance: "Finance",
+    transactions: "Transactions",
+    spendingAnalytics: "Spending Analytics",
+    installApp: "Install App",
+    offlineMode: "Offline Mode — your data remains on this device.",
+    connectionRestored: "Connection restored. Local data has not been synced.",
+    authConnectionRequired:
+      "An internet connection is required for this account action.",
+    offlineAccessUnavailable:
+      "Connect to the internet to sign in for the first time or refresh an expired session.",
+    offlineLocalSignOut:
+      "Signed out on this device. Reconnect to revoke the session on other devices.",
+    primaryNavigation: "Primary navigation",
+    financeSections: "Finance sections",
+    closeNavigation: "Close navigation",
+    openNavigation: "Open navigation",
+    openSettings: "Open settings",
     weeklyFocus: "Weekly focus",
     keepMomentum: "Keep the momentum",
     weeklyProgress: "72% completed",
@@ -647,6 +711,69 @@ const translations = {
     vsLastMonth: "vs. last month",
     todaysHabits: "Today's Habits",
     habitsSubtitle: "Small actions, meaningful progress.",
+    allHabits: "All",
+    morning: "Morning",
+    habitFilters: "Habit filters",
+    addHabit: "Add Habit",
+    newHabit: "New habit",
+    editingHabit: "Editing habit",
+    categoryHealth: "Health",
+    categoryLearning: "Learning",
+    categoryProductivity: "Productivity",
+    categoryMindfulness: "Mindfulness",
+    categoryOther: "Other",
+    habitSettings: "Habit settings",
+    habitName: "Habit name",
+    habitNamePlaceholder: "Example: Morning walk",
+    targetPlaceholder: "Example: 30 minutes",
+    time: "Time",
+    icon: "Icon",
+    color: "Color",
+    schedule: "Schedule",
+    categoryLabel: "Category",
+    iconFocus: "✦ Focus",
+    iconActivity: "↗ Activity",
+    iconReading: "▤ Reading",
+    iconWellness: "◒ Wellness",
+    iconGeneral: "✓ General",
+    colorGreen: "Green",
+    colorViolet: "Violet",
+    colorAmber: "Amber",
+    colorBlue: "Blue",
+    colorPink: "Pink",
+    everyDay: "Every day",
+    weekdays: "Weekdays",
+    customDays: "Custom days",
+    chooseDays: "Choose days",
+    dayMon: "Mon",
+    dayTue: "Tue",
+    dayWed: "Wed",
+    dayThu: "Thu",
+    dayFri: "Fri",
+    daySat: "Sat",
+    daySun: "Sun",
+    saveHabit: "Save Habit",
+    close: "Close",
+    habitCompletionLast30Days: "Habit Completion (Last 30 Days)",
+    completionChartDescription:
+      "Daily completion rates for {count} dates with scheduled habits, from {startDate} through {endDate}; rates range from {min}% to {max}%.",
+    habitsByCategory: "Habits by Category",
+    habitsCount: "Habits",
+    noChartData: "No scheduled habit data in the last 30 days.",
+    noHabitsYet: "No habits yet.",
+    manageHabitsEmpty: "Add a habit to start tracking your progress.",
+    createFirstHabit: "Create your first habit to start building consistency.",
+    noMatchingHabits: "No matching habits",
+    tryAnotherFilter: "Try another filter or search term.",
+    editHabit: "Edit Habit",
+    editAction: "Edit",
+    deleteHabit: "Delete",
+    deleteHabitConfirmTitle: "Delete habit?",
+    deleteHabitConfirmMessage:
+      'Delete "{habitName}"? All completion history for this habit will also be permanently deleted.',
+    confirmDeleteHabit: "Delete habit",
+    searchHabits: "Search habits",
+    manageHabitActions: "Actions for",
     fiveTasks: "5 tasks",
     target: "Target",
     habitWorkout: "Workout",
@@ -674,11 +801,11 @@ const translations = {
 
     settings: "Settings",
     profile: "Profile",
-    profileDescription: "Personalize your HabitFlow experience.",
-    habitflowUser: "HabitFlow user",
+    profileDescription: "Personalize your Tracki Rask experience.",
+    habitenerUser: "Tracki Rask user",
     yourName: "Your name",
     preferences: "Preferences",
-    preferencesDescription: "Customize how HabitFlow works for you.",
+    preferencesDescription: "Customize how Tracki Rask works for you.",
     defaultLanguage: "Default language",
     weekStartsOn: "Week starts on",
     monday: "Monday",
@@ -687,26 +814,46 @@ const translations = {
     saveChanges: "Save changes",
     closeSettings: "Close settings",
     dataManagement: "Data Management",
-    dataManagementDescription: "Backup or restore your HabitFlow data.",
+    dataManagementDescription: "Backup or restore your Tracki Rask data.",
     exportBackup: "Export Backup",
     importBackup: "Import Backup",
     resetData: "Reset Data",
 
-    invalidBackup: "Invalid HabitFlow backup file.",
+    invalidBackup: "Invalid Tracki Rask backup file.",
     importConfirm:
-      "Importing this backup will replace your current HabitFlow data. Continue?",
+      "Importing this backup will replace your current Tracki Rask data. Continue?",
     importSuccess: "Backup imported successfully.",
     importError: "Unable to import this backup file.",
 
     resetConfirm:
-      "This will permanently reset all HabitFlow data. This action cannot be undone. Continue?",
-    resetSuccess: "HabitFlow data has been reset.",
+      "This will permanently reset all Tracki Rask data. This action cannot be undone. Continue?",
+    resetSuccess: "Tracki Rask data has been reset.",
   },
   fr: {
     menu: "Menu",
     dashboard: "Tableau de bord",
     habits: "Habitudes",
     analytics: "Analyses",
+    monthlyTracker: "Suivi mensuel",
+    habitAnalytics: "Analyses des habitudes",
+    finance: "Finances",
+    transactions: "Transactions",
+    spendingAnalytics: "Analyses des dépenses",
+    installApp: "Installer l’application",
+    offlineMode: "Mode hors ligne — vos données restent sur cet appareil.",
+    connectionRestored:
+      "Connexion rétablie. Les données locales n’ont pas été synchronisées.",
+    authConnectionRequired:
+      "Une connexion Internet est nécessaire pour cette action du compte.",
+    offlineAccessUnavailable:
+      "Connectez-vous à Internet pour une première connexion ou pour actualiser une session expirée.",
+    offlineLocalSignOut:
+      "Déconnexion de cet appareil effectuée. Reconnectez-vous pour révoquer la session sur les autres appareils.",
+    primaryNavigation: "Navigation principale",
+    financeSections: "Sections financières",
+    closeNavigation: "Fermer la navigation",
+    openNavigation: "Ouvrir la navigation",
+    openSettings: "Ouvrir les paramètres",
     weeklyFocus: "Objectif de la semaine",
     keepMomentum: "Gardez le rythme",
     weeklyProgress: "72 % terminés",
@@ -727,6 +874,71 @@ const translations = {
     vsLastMonth: "par rapport au mois dernier",
     todaysHabits: "Habitudes du jour",
     habitsSubtitle: "De petites actions, de vrais progrès.",
+    allHabits: "Toutes",
+    morning: "Matin",
+    habitFilters: "Filtres des habitudes",
+    addHabit: "Ajouter une habitude",
+    newHabit: "Nouvelle habitude",
+    editingHabit: "Modification de l’habitude",
+    categoryHealth: "Santé",
+    categoryLearning: "Apprentissage",
+    categoryProductivity: "Productivité",
+    categoryMindfulness: "Pleine conscience",
+    categoryOther: "Autre",
+    habitSettings: "Paramètres des habitudes",
+    habitName: "Nom de l’habitude",
+    habitNamePlaceholder: "Ex. : promenade matinale",
+    targetPlaceholder: "Ex. : 30 minutes",
+    time: "Heure",
+    icon: "Icône",
+    color: "Couleur",
+    schedule: "Fréquence",
+    categoryLabel: "Catégorie",
+    iconFocus: "✦ Concentration",
+    iconActivity: "↗ Activité",
+    iconReading: "▤ Lecture",
+    iconWellness: "◒ Bien-être",
+    iconGeneral: "✓ Général",
+    colorGreen: "Vert",
+    colorViolet: "Violet",
+    colorAmber: "Ambre",
+    colorBlue: "Bleu",
+    colorPink: "Rose",
+    everyDay: "Tous les jours",
+    weekdays: "Jours de semaine",
+    customDays: "Jours personnalisés",
+    chooseDays: "Choisir les jours",
+    dayMon: "Lun",
+    dayTue: "Mar",
+    dayWed: "Mer",
+    dayThu: "Jeu",
+    dayFri: "Ven",
+    daySat: "Sam",
+    daySun: "Dim",
+    saveHabit: "Enregistrer l’habitude",
+    close: "Fermer",
+    habitCompletionLast30Days: "Achèvement des habitudes (30 derniers jours)",
+    completionChartDescription:
+      "Taux quotidiens d’achèvement pour {count} jours avec des habitudes prévues, du {startDate} au {endDate} ; les taux vont de {min} % à {max} %.",
+    habitsByCategory: "Habitudes par catégorie",
+    habitsCount: "Habitudes",
+    noChartData:
+      "Aucune donnée d’habitude planifiée sur les 30 derniers jours.",
+    noHabitsYet: "Aucune habitude.",
+    manageHabitsEmpty:
+      "Ajoutez une habitude pour commencer à suivre vos progrès.",
+    createFirstHabit: "Créez une habitude pour commencer à progresser.",
+    noMatchingHabits: "Aucune habitude correspondante",
+    tryAnotherFilter: "Essayez un autre filtre ou terme de recherche.",
+    editHabit: "Modifier l’habitude",
+    editAction: "Modifier",
+    deleteHabit: "Supprimer",
+    deleteHabitConfirmTitle: "Supprimer l’habitude ?",
+    deleteHabitConfirmMessage:
+      "Supprimer « {habitName} » ? Tout l’historique de réalisation de cette habitude sera également supprimé définitivement.",
+    confirmDeleteHabit: "Supprimer l’habitude",
+    searchHabits: "Rechercher des habitudes",
+    manageHabitActions: "Actions pour",
     fiveTasks: "5 tâches",
     target: "Objectif",
     habitWorkout: "Entraînement",
@@ -754,11 +966,11 @@ const translations = {
 
     settings: "Paramètres",
     profile: "Profil",
-    profileDescription: "Personnalisez votre expérience HabitFlow.",
-    habitflowUser: "Utilisateur HabitFlow",
+    profileDescription: "Personnalisez votre expérience Tracki Rask.",
+    habitenerUser: "Utilisateur Tracki Rask",
     yourName: "Votre nom",
     preferences: "Préférences",
-    preferencesDescription: "Personnalisez le fonctionnement de HabitFlow.",
+    preferencesDescription: "Personnalisez le fonctionnement de Tracki Rask.",
     defaultLanguage: "Langue par défaut",
     weekStartsOn: "La semaine commence le",
     monday: "Lundi",
@@ -768,26 +980,45 @@ const translations = {
     closeSettings: "Fermer les paramètres",
     dataManagement: "Gestion des données",
     dataManagementDescription:
-      "Sauvegardez ou restaurez vos données HabitFlow.",
+      "Sauvegardez ou restaurez vos données Tracki Rask.",
     exportBackup: "Exporter la sauvegarde",
     importBackup: "Importer une sauvegarde",
     resetData: "Réinitialiser les données",
 
-    invalidBackup: "Fichier de sauvegarde HabitFlow invalide.",
+    invalidBackup: "Fichier de sauvegarde Tracki Rask invalide.",
     importConfirm:
-      "L’importation de cette sauvegarde remplacera vos données HabitFlow actuelles. Continuer ?",
+      "L’importation de cette sauvegarde remplacera vos données Tracki Rask actuelles. Continuer ?",
     importSuccess: "Sauvegarde importée avec succès.",
     importError: "Impossible d’importer ce fichier de sauvegarde.",
 
     resetConfirm:
-      "Toutes les données HabitFlow seront définitivement réinitialisées. Cette action est irréversible. Continuer ?",
-    resetSuccess: "Les données HabitFlow ont été réinitialisées.",
+      "Toutes les données Tracki Rask seront définitivement réinitialisées. Cette action est irréversible. Continuer ?",
+    resetSuccess: "Les données Tracki Rask ont été réinitialisées.",
   },
   ar: {
     menu: "القائمة",
     dashboard: "لوحة التحكم",
     habits: "العادات",
     analytics: "التحليلات",
+    monthlyTracker: "المتتبع الشهري",
+    habitAnalytics: "تحليلات العادات",
+    finance: "المالية",
+    transactions: "المعاملات",
+    spendingAnalytics: "تحليلات الإنفاق",
+    installApp: "تثبيت التطبيق",
+    offlineMode: "وضع عدم الاتصال — تبقى بياناتك على هذا الجهاز.",
+    connectionRestored: "عاد الاتصال. لم تتم مزامنة البيانات المحلية.",
+    authConnectionRequired:
+      "يلزم الاتصال بالإنترنت لتنفيذ هذا الإجراء على الحساب.",
+    offlineAccessUnavailable:
+      "اتصل بالإنترنت لتسجيل الدخول لأول مرة أو لتحديث جلسة منتهية الصلاحية.",
+    offlineLocalSignOut:
+      "تم تسجيل الخروج من هذا الجهاز. اتصل بالإنترنت لإلغاء الجلسة على الأجهزة الأخرى.",
+    primaryNavigation: "التنقل الرئيسي",
+    financeSections: "أقسام المالية",
+    closeNavigation: "إغلاق التنقل",
+    openNavigation: "فتح التنقل",
+    openSettings: "فتح الإعدادات",
     weeklyFocus: "تركيز الأسبوع",
     keepMomentum: "حافظ على استمراريتك",
     weeklyProgress: "اكتمل 72٪",
@@ -808,6 +1039,69 @@ const translations = {
     vsLastMonth: "مقارنة بالشهر الماضي",
     todaysHabits: "عادات اليوم",
     habitsSubtitle: "خطوات صغيرة، وتقدّم حقيقي.",
+    allHabits: "الكل",
+    morning: "الصباح",
+    habitFilters: "تصفية العادات",
+    addHabit: "إضافة عادة",
+    newHabit: "عادة جديدة",
+    editingHabit: "تعديل العادة",
+    categoryHealth: "الصحة",
+    categoryLearning: "التعلّم",
+    categoryProductivity: "الإنتاجية",
+    categoryMindfulness: "اليقظة الذهنية",
+    categoryOther: "أخرى",
+    habitSettings: "إعدادات العادات",
+    habitName: "اسم العادة",
+    habitNamePlaceholder: "مثال: نزهة صباحية",
+    targetPlaceholder: "مثال: 30 دقيقة",
+    time: "الوقت",
+    icon: "الأيقونة",
+    color: "اللون",
+    schedule: "الجدول",
+    categoryLabel: "الفئة",
+    iconFocus: "✦ التركيز",
+    iconActivity: "↗ النشاط",
+    iconReading: "▤ القراءة",
+    iconWellness: "◒ العافية",
+    iconGeneral: "✓ عام",
+    colorGreen: "أخضر",
+    colorViolet: "بنفسجي",
+    colorAmber: "كهرماني",
+    colorBlue: "أزرق",
+    colorPink: "وردي",
+    everyDay: "كل يوم",
+    weekdays: "أيام الأسبوع",
+    customDays: "أيام مخصصة",
+    chooseDays: "اختر الأيام",
+    dayMon: "الإثنين",
+    dayTue: "الثلاثاء",
+    dayWed: "الأربعاء",
+    dayThu: "الخميس",
+    dayFri: "الجمعة",
+    daySat: "السبت",
+    daySun: "الأحد",
+    saveHabit: "حفظ العادة",
+    close: "إغلاق",
+    habitCompletionLast30Days: "إنجاز العادات (آخر 30 يوماً)",
+    completionChartDescription:
+      "معدلات الإنجاز اليومية لـ {count} يومًا فيه عادات مجدولة، من {startDate} إلى {endDate}؛ وتتراوح المعدلات بين {min}٪ و{max}٪.",
+    habitsByCategory: "العادات حسب الفئة",
+    habitsCount: "عادات",
+    noChartData: "لا توجد بيانات لعادات مجدولة خلال آخر 30 يوماً.",
+    noHabitsYet: "لا توجد عادات بعد.",
+    manageHabitsEmpty: "أضف عادة لبدء تتبع تقدمك.",
+    createFirstHabit: "أنشئ عادتك الأولى لتبدأ في بناء الاستمرارية.",
+    noMatchingHabits: "لا توجد عادات مطابقة",
+    tryAnotherFilter: "جرّب تصفية أخرى أو عبارة بحث مختلفة.",
+    editHabit: "تعديل العادة",
+    editAction: "تعديل",
+    deleteHabit: "حذف",
+    deleteHabitConfirmTitle: "تأكيد حذف العادة",
+    deleteHabitConfirmMessage:
+      "هل تريد حذف «{habitName}»؟ سيُحذف أيضًا سجل الإنجاز الكامل لهذه العادة نهائيًا.",
+    confirmDeleteHabit: "حذف العادة",
+    searchHabits: "ابحث عن العادات",
+    manageHabitActions: "إجراءات",
     fiveTasks: "5 مهام",
     target: "الهدف",
     habitWorkout: "التمارين الرياضية",
@@ -835,11 +1129,11 @@ const translations = {
 
     settings: "الإعدادات",
     profile: "الملف الشخصي",
-    profileDescription: "خصّص تجربة HabitFlow بالطريقة التي تناسبك.",
-    habitflowUser: "مستخدم HabitFlow",
+    profileDescription: "خصّص تجربة Tracki Rask بالطريقة التي تناسبك.",
+    habitenerUser: "مستخدم Tracki Rask",
     yourName: "اسمك",
     preferences: "التفضيلات",
-    preferencesDescription: "خصّص طريقة عمل HabitFlow حسب تفضيلاتك.",
+    preferencesDescription: "خصّص طريقة عمل Tracki Rask حسب تفضيلاتك.",
     defaultLanguage: "اللغة الافتراضية",
     weekStartsOn: "بداية الأسبوع",
     monday: "الاثنين",
@@ -849,20 +1143,20 @@ const translations = {
     closeSettings: "إغلاق الإعدادات",
     dataManagement: "إدارة البيانات",
     dataManagementDescription:
-      "أنشئ نسخة احتياطية من بيانات HabitFlow أو استعدها.",
+      "أنشئ نسخة احتياطية من بيانات Tracki Rask أو استعدها.",
     exportBackup: "تصدير نسخة احتياطية",
     importBackup: "استيراد نسخة احتياطية",
     resetData: "إعادة تعيين البيانات",
 
-    invalidBackup: "ملف النسخة الاحتياطية لـ HabitFlow غير صالح.",
+    invalidBackup: "ملف النسخة الاحتياطية لـ Tracki Rask غير صالح.",
     importConfirm:
-      "سيؤدي استيراد هذه النسخة الاحتياطية إلى استبدال بيانات HabitFlow الحالية. هل تريد المتابعة؟",
+      "سيؤدي استيراد هذه النسخة الاحتياطية إلى استبدال بيانات Tracki Rask الحالية. هل تريد المتابعة؟",
     importSuccess: "تم استيراد النسخة الاحتياطية بنجاح.",
     importError: "تعذر استيراد ملف النسخة الاحتياطية.",
 
     resetConfirm:
-      "سيتم حذف وإعادة تعيين جميع بيانات HabitFlow نهائياً. لا يمكن التراجع عن هذا الإجراء. هل تريد المتابعة؟",
-    resetSuccess: "تمت إعادة تعيين بيانات HabitFlow.",
+      "سيتم حذف وإعادة تعيين جميع بيانات Tracki Rask نهائياً. لا يمكن التراجع عن هذا الإجراء. هل تريد المتابعة؟",
+    resetSuccess: "تمت إعادة تعيين بيانات Tracki Rask.",
   },
 };
 
@@ -874,6 +1168,7 @@ const defaultHabits = [
     icon: "↗",
     color: "green",
     time: "07:00",
+    category: "Health",
   },
   {
     id: "deep-work",
@@ -882,6 +1177,7 @@ const defaultHabits = [
     icon: "⌁",
     color: "violet",
     time: "09:00",
+    category: "Productivity",
   },
   {
     id: "read-book",
@@ -890,6 +1186,7 @@ const defaultHabits = [
     icon: "▤",
     color: "amber",
     time: "18:30",
+    category: "Learning",
   },
   {
     id: "drink-water",
@@ -898,6 +1195,7 @@ const defaultHabits = [
     icon: "◒",
     color: "blue",
     time: "all-day",
+    category: "Health",
   },
   {
     id: "meditation",
@@ -906,6 +1204,7 @@ const defaultHabits = [
     icon: "✦",
     color: "pink",
     time: "21:00",
+    category: "Mindfulness",
   },
 ];
 
@@ -919,6 +1218,29 @@ const defaultTrackerData = {
 
 let habits = [];
 let trackerData = {};
+let activeHabitFilter = "all";
+let habitSearchQuery = "";
+const habitCategories = [
+  "Health",
+  "Learning",
+  "Productivity",
+  "Mindfulness",
+  "Other",
+];
+const habitCategoryTranslationKeys = {
+  Health: "categoryHealth",
+  Learning: "categoryLearning",
+  Productivity: "categoryProductivity",
+  Mindfulness: "categoryMindfulness",
+  Other: "categoryOther",
+};
+const categoryColors = {
+  Health: "#367cf4",
+  Learning: "#9147f5",
+  Productivity: "#cf4be5",
+  Mindfulness: "#ff8a4c",
+  Other: "#2dd4d9",
+};
 
 function getTodayDateKey() {
   const today = new Date();
@@ -939,29 +1261,42 @@ function isHabitCompletedToday(habitId) {
 function loadAppData() {
   try {
     const savedHabits = localStorage.getItem("habitflow-habits");
+    const loadedHabits =
+      savedHabits === null
+        ? defaultHabits.map((habit) => ({ ...habit }))
+        : JSON.parse(savedHabits);
 
-    const savedTrackerData = localStorage.getItem("habitflow-tracker");
+    if (!Array.isArray(loadedHabits)) {
+      throw new TypeError("Saved habits must be an array.");
+    }
 
-    habits = savedHabits
-      ? JSON.parse(savedHabits)
-      : defaultHabits.map((habit) => ({ ...habit }));
+    const shouldPersistCategories =
+      savedHabits !== null &&
+      loadedHabits.some((habit) => !habitCategories.includes(habit.category));
 
-    trackerData = savedTrackerData
-      ? JSON.parse(savedTrackerData)
-      : { ...defaultTrackerData };
-
-    habits = habits.map((habit) => ({
+    habits = loadedHabits.map((habit) => ({
       ...habit,
 
       createdAt: habit.createdAt || getTodayDateKey(),
+      category: habitCategories.includes(habit.category)
+        ? habit.category
+        : getDefaultHabitCategory(habit),
 
       schedule: habit.schedule || {
         type: "everyday",
         days: [],
       },
     }));
+
+    if (shouldPersistCategories) {
+      try {
+        localStorage.setItem("habitflow-habits", JSON.stringify(habits));
+      } catch (error) {
+        console.error("Failed to migrate Tracki Rask habit categories:", error);
+      }
+    }
   } catch (error) {
-    console.error("Failed to load HabitFlow data:", error);
+    console.error("Failed to load Tracki Rask habits:", error);
 
     habits = defaultHabits.map((habit) => ({
       ...habit,
@@ -973,7 +1308,26 @@ function loadAppData() {
         days: [],
       },
     }));
+  }
 
+  try {
+    const savedTrackerData = localStorage.getItem("habitflow-tracker");
+    const loadedTrackerData =
+      savedTrackerData === null
+        ? { ...defaultTrackerData }
+        : JSON.parse(savedTrackerData);
+
+    if (
+      typeof loadedTrackerData !== "object" ||
+      loadedTrackerData === null ||
+      Array.isArray(loadedTrackerData)
+    ) {
+      throw new TypeError("Saved tracker data must be an object.");
+    }
+
+    trackerData = loadedTrackerData;
+  } catch (error) {
+    console.error("Failed to load Tracki Rask tracker data:", error);
     trackerData = { ...defaultTrackerData };
   }
 }
@@ -984,7 +1338,7 @@ function saveAppData() {
 
     localStorage.setItem("habitflow-tracker", JSON.stringify(trackerData));
   } catch (error) {
-    console.error("Failed to save HabitFlow data:", error);
+    console.error("Failed to save Tracki Rask data:", error);
   }
 }
 
@@ -996,10 +1350,14 @@ const sidebar = document.getElementById("sidebar");
 const sidebarOverlay = document.getElementById("sidebar-overlay");
 const mobileMenuButton = document.getElementById("mobile-menu-button");
 const habitList = document.getElementById("habit-list");
+const habitFilters = document.getElementById("habit-filters");
+const habitSearchInput = document.getElementById("habit-search");
+const habitAddButton = document.getElementById("habit-add-button");
 const manageHabitsButton = document.getElementById("manage-habits-button");
 const manageHabitsModal = document.getElementById("manage-habits-modal");
 const closeManageHabitsButton = document.getElementById("close-manage-habits");
 const manageHabitsList = document.getElementById("manage-habits-list");
+let manageHabitsPreviousFocus = null;
 const addHabitButton = document.getElementById("add-habit-button");
 const habitForm = document.getElementById("habit-form");
 const cancelHabitForm = document.getElementById("cancel-habit-form");
@@ -1011,6 +1369,15 @@ const habitTimeInput = document.getElementById("habit-time");
 const habitIconInput = document.getElementById("habit-icon");
 const habitColorInput = document.getElementById("habit-color");
 const habitScheduleInput = document.getElementById("habit-schedule");
+const habitCategoryInput = document.getElementById("habit-category");
+const habitFormTitle = document.getElementById("habit-form-title");
+const habitFormEyebrow = document.getElementById("habit-form-eyebrow");
+const headerAvatar = document.getElementById("header-avatar");
+const openSettingsNav = document.getElementById("open-settings-nav");
+const completionChart = document.getElementById("completion-chart");
+const categoryDonut = document.getElementById("category-donut");
+const categoryTotal = document.getElementById("category-total");
+const categoryLegend = document.getElementById("category-legend");
 
 const customDaysContainer = document.getElementById("custom-days");
 
@@ -1092,8 +1459,6 @@ const confirmCancelButton = document.getElementById("confirm-cancel-button");
 
 const closeConfirmButton = document.getElementById("close-confirm-button");
 
-
-
 /*=========================================================================================================== */
 let userProfile = {
   name: "Yassine",
@@ -1101,6 +1466,9 @@ let userProfile = {
 
 let confirmResolver = null;
 let confirmPreviousFocus = null;
+let confirmPreviousOkLabel = null;
+let confirmPreviousCancelLabel = null;
+let habitDeletionPending = false;
 
 let userPreferences = {
   language: "en",
@@ -1131,13 +1499,28 @@ function hideForgotPasswordView() {
   showLoginView();
 }
 
-function openConfirmModal(message, title = "Confirm action") {
-  if (!confirmModal || !confirmTitle || !confirmMessage) {
+function openConfirmModal(
+  message,
+  title = "Confirm action",
+  confirmLabel = null,
+  cancelLabel = null,
+) {
+  if (!confirmModal || !confirmTitle || !confirmMessage || confirmResolver) {
     return Promise.resolve(false);
   }
 
   confirmTitle.textContent = title;
   confirmMessage.textContent = message;
+  confirmPreviousOkLabel = null;
+  confirmPreviousCancelLabel = null;
+  if (confirmLabel && confirmOkButton) {
+    confirmPreviousOkLabel = confirmOkButton.textContent;
+    confirmOkButton.textContent = confirmLabel;
+  }
+  if (cancelLabel && confirmCancelButton) {
+    confirmPreviousCancelLabel = confirmCancelButton.textContent;
+    confirmCancelButton.textContent = cancelLabel;
+  }
 
   confirmPreviousFocus = document.activeElement;
 
@@ -1159,6 +1542,15 @@ function closeConfirmModal(result = false) {
   if (!confirmModal) {
     return;
   }
+
+  if (confirmPreviousOkLabel !== null && confirmOkButton) {
+    confirmOkButton.textContent = confirmPreviousOkLabel;
+  }
+  if (confirmPreviousCancelLabel !== null && confirmCancelButton) {
+    confirmCancelButton.textContent = confirmPreviousCancelLabel;
+  }
+  confirmPreviousOkLabel = null;
+  confirmPreviousCancelLabel = null;
 
   confirmModal.classList.remove("is-open");
   confirmModal.setAttribute("aria-hidden", "true");
@@ -1307,7 +1699,12 @@ function isValidHabitFlowBackup(backup) {
 }
 
 function applyImportedBackup(backup) {
-  habits = backup.data.habits;
+  habits = backup.data.habits.map((habit) => ({
+    ...habit,
+    category: habitCategories.includes(habit.category)
+      ? habit.category
+      : getDefaultHabitCategory(habit),
+  }));
   trackerData = backup.data.trackerData;
 
   userProfile = {
@@ -1397,8 +1794,7 @@ function getInitials(name) {
 }
 
 function renderProfile() {
-  const name = userProfile.name || "HabitFlow User";
-
+  const name = userProfile.name || "Tracki Rask User";
   const initials = getInitials(name);
 
   if (profileName) {
@@ -1407,6 +1803,10 @@ function renderProfile() {
 
   if (profileAvatar) {
     profileAvatar.textContent = initials;
+  }
+
+  if (headerAvatar) {
+    headerAvatar.textContent = initials;
   }
 
   if (settingsNamePreview) {
@@ -1446,7 +1846,7 @@ function exportHabitFlowData() {
 
   link.href = url;
 
-  link.download = `habitflow-backup-${date}.json`;
+  link.download = `tracki-rask-backup-${date}.json`;
 
   document.body.appendChild(link);
 
@@ -1479,7 +1879,7 @@ function loadUserPreferences() {
       };
     }
   } catch (error) {
-    console.error("Failed to load HabitFlow preferences:", error);
+    console.error("Failed to load Tracki Rask preferences:", error);
 
     userPreferences = {
       language: currentLanguage,
@@ -1494,7 +1894,7 @@ function saveUserPreferences() {
       JSON.stringify(userPreferences),
     );
   } catch (error) {
-    console.error("Failed to save HabitFlow preferences:", error);
+    console.error("Failed to save Tracki Rask preferences:", error);
   }
 }
 function loadUserProfile() {
@@ -1511,7 +1911,7 @@ function loadUserProfile() {
       }
     }
   } catch (error) {
-    console.error("Failed to load HabitFlow profile:", error);
+    console.error("Failed to load Tracki Rask profile:", error);
 
     userProfile = {
       name: "Yassine",
@@ -1522,7 +1922,7 @@ function saveUserProfile() {
   try {
     localStorage.setItem("habitflow-profile", JSON.stringify(userProfile));
   } catch (error) {
-    console.error("Failed to save HabitFlow profile:", error);
+    console.error("Failed to save Tracki Rask profile:", error);
   }
 }
 /*=========================================================================================================== */
@@ -2053,6 +2453,207 @@ function renderHabitPerformanceChart() {
 function renderAnalyticsCharts() {
   renderWeeklyChart();
   renderHabitPerformanceChart();
+  renderReferenceCharts();
+}
+
+function getLast30DaysCompletion() {
+  const todayDate = new Date();
+  todayDate.setHours(0, 0, 0, 0);
+  return Array.from({ length: 30 }, (_, index) => {
+    const date = new Date(todayDate);
+    date.setDate(todayDate.getDate() - (29 - index));
+    let scheduled = 0;
+    let completed = 0;
+    habits.forEach((habit) => {
+      if (
+        !shouldCountHabitOnDate(
+          habit,
+          date.getFullYear(),
+          date.getMonth(),
+          date.getDate(),
+        )
+      )
+        return;
+      scheduled += 1;
+      const key = createDateKey(
+        date.getFullYear(),
+        date.getMonth(),
+        date.getDate(),
+      );
+      if (trackerData[habit.id]?.[key] === "completed") completed += 1;
+    });
+    return {
+      date,
+      scheduled,
+      completed,
+      percentage: scheduled ? Math.round((completed / scheduled) * 100) : null,
+    };
+  });
+}
+
+function renderCompletionChart() {
+  if (!completionChart) return;
+  const data = getLast30DaysCompletion();
+  const dictionary = translations[currentLanguage];
+  const locale =
+    { en: "en-US", fr: "fr-FR", ar: "ar-MA" }[currentLanguage] || "en-US";
+  completionChart.setAttribute(
+    "aria-label",
+    dictionary.habitCompletionLast30Days,
+  );
+  const availableDays = data.filter((item) => item.scheduled > 0);
+  if (!availableDays.length) {
+    completionChart.innerHTML = `<p class="analytics-empty">${escapeHabitText(dictionary.noChartData)}</p>`;
+    return;
+  }
+
+  const width = 440;
+  const height = 145;
+  const plot = { left: 34, right: 8, top: 9, bottom: 26 };
+  const plotWidth = width - plot.left - plot.right;
+  const plotHeight = height - plot.top - plot.bottom;
+  const segments = [];
+  let segment = [];
+  data.forEach((item, index) => {
+    if (!item.scheduled) {
+      if (segment.length) segments.push(segment);
+      segment = [];
+      return;
+    }
+
+    const x = plot.left + (index / (data.length - 1)) * plotWidth;
+    const y = plot.top + (1 - item.percentage / 100) * plotHeight;
+    segment.push({ ...item, x, y });
+  });
+  if (segment.length) segments.push(segment);
+  const points = segments.flat();
+  const lineForSegment = (segmentPoints) =>
+    segmentPoints.reduce((path, point, index) => {
+      if (index === 0) return `M ${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+      const previous = segmentPoints[index - 1];
+      const beforePrevious = segmentPoints[index - 2] || previous;
+      const next = segmentPoints[index + 1] || point;
+      const control1X = previous.x + (point.x - beforePrevious.x) / 6;
+      const control1Y = previous.y + (point.y - beforePrevious.y) / 6;
+      const control2X = point.x - (next.x - previous.x) / 6;
+      const control2Y = point.y - (next.y - previous.y) / 6;
+      return `${path} C ${control1X.toFixed(1)} ${control1Y.toFixed(1)}, ${control2X.toFixed(1)} ${control2Y.toFixed(1)}, ${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+    }, "");
+  const linePaths = segments
+    .map(
+      (segmentPoints) =>
+        `<path class="completion-line" d="${lineForSegment(segmentPoints)}"/>`,
+    )
+    .join("");
+  const areaPaths = segments
+    .filter((segmentPoints) => segmentPoints.length > 1)
+    .map((segmentPoints) => {
+      const line = lineForSegment(segmentPoints);
+      const firstPoint = segmentPoints[0];
+      const lastPoint = segmentPoints[segmentPoints.length - 1];
+      return `<path class="completion-area" d="${line} L ${lastPoint.x.toFixed(1)} ${plot.top + plotHeight} L ${firstPoint.x.toFixed(1)} ${plot.top + plotHeight} Z"/>`;
+    })
+    .join("");
+  const yGrid = [0, 25, 50, 75, 100]
+    .map((value) => {
+      const y = plot.top + (1 - value / 100) * plotHeight;
+      return `<line x1="${plot.left}" y1="${y}" x2="${width - plot.right}" y2="${y}" /><text x="0" y="${y + 3}">${value}%</text>`;
+    })
+    .join("");
+  const labels = [0, 7, 14, 21, 29]
+    .map(
+      (index) =>
+        `<text class="chart-x-label" x="${plot.left + (index / (data.length - 1)) * plotWidth}" y="${height - 4}">${escapeHabitText(new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(data[index].date))}</text>`,
+    )
+    .join("");
+  const dots = points
+    .map(
+      (point) =>
+        `<circle class="completion-dot" cx="${point.x}" cy="${point.y}" r="2.8" />`,
+    )
+    .join("");
+  const formatDate = (date) =>
+    new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(
+      date,
+    );
+  const minPercentage = Math.min(...points.map((point) => point.percentage));
+  const maxPercentage = Math.max(...points.map((point) => point.percentage));
+  const description = dictionary.completionChartDescription
+    .replace("{count}", String(points.length))
+    .replace("{startDate}", formatDate(points[0].date))
+    .replace("{endDate}", formatDate(points[points.length - 1].date))
+    .replace("{min}", String(minPercentage))
+    .replace("{max}", String(maxPercentage));
+  completionChart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="completion-chart-title" aria-describedby="completion-chart-description"><title id="completion-chart-title">${escapeHabitText(dictionary.habitCompletionLast30Days)}</title><desc id="completion-chart-description">${escapeHabitText(description)}</desc><defs><linearGradient id="completion-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#9147f5" stop-opacity=".48"/><stop offset="1" stop-color="#9147f5" stop-opacity="0"/></linearGradient></defs><g class="chart-grid">${yGrid}</g>${areaPaths}${linePaths}${dots}<g class="chart-labels">${labels}</g></svg>`;
+}
+
+function renderCategoryChart() {
+  if (!categoryDonut || !categoryLegend) return;
+  const dictionary = translations[currentLanguage];
+  const categoryCounts = new Map(
+    habitCategories.map((category) => [category, 0]),
+  );
+  habits.forEach((habit) => {
+    const category = getHabitCategory(habit);
+    categoryCounts.set(category, categoryCounts.get(category) + 1);
+  });
+  const counts = habitCategories
+    .map((category) => ({ category, count: categoryCounts.get(category) }))
+    .filter((entry) => entry.count > 0);
+  const total = habits.length;
+  categoryTotal.textContent = total;
+  categoryDonut.setAttribute("role", "img");
+  categoryDonut.setAttribute(
+    "aria-label",
+    `${dictionary.habitsByCategory}: ${total} ${dictionary.habitsCount}`,
+  );
+  if (!total) {
+    categoryDonut.style.background = "rgba(255,255,255,.08)";
+    categoryLegend.innerHTML = `<p class="analytics-empty">${escapeHabitText(dictionary.noHabitsYet)}</p>`;
+    return;
+  }
+
+  const percentages = counts.map((entry, index) => {
+    const exactPercentage = (entry.count / total) * 100;
+    const percentage = Math.floor(exactPercentage);
+    return {
+      ...entry,
+      percentage,
+      remainder: exactPercentage - percentage,
+      index,
+    };
+  });
+  const remainingPercentagePoints =
+    100 - percentages.reduce((sum, entry) => sum + entry.percentage, 0);
+  [...percentages]
+    .sort(
+      (first, second) =>
+        second.remainder - first.remainder || first.index - second.index,
+    )
+    .slice(0, remainingPercentagePoints)
+    .forEach((entry) => {
+      percentages[entry.index].percentage += 1;
+    });
+
+  let start = 0;
+  const segments = counts.map(({ category, count }) => {
+    const end = start + (count / total) * 100;
+    const segment = `${categoryColors[category]} ${start}% ${end}%`;
+    start = end;
+    return segment;
+  });
+  categoryDonut.style.background = `conic-gradient(${segments.join(", ")})`;
+  categoryLegend.innerHTML = percentages
+    .map(({ category, percentage }) => {
+      const label = dictionary[habitCategoryTranslationKeys[category]];
+      return `<div class="category-legend-row"><span><i style="background:${categoryColors[category]}"></i>${escapeHabitText(label)}</span><strong>${percentage}%</strong></div>`;
+    })
+    .join("");
+}
+
+function renderReferenceCharts() {
+  renderCompletionChart();
+  renderCategoryChart();
 }
 
 function getHabitMonthlyStats(habit, year, month) {
@@ -2225,12 +2826,14 @@ function renderStats(language) {
 
   monthlyScoreValue.textContent = monthlyStats.percentage;
 
-  if (language === "fr") {
-    todayTasksCount.textContent = `${todayStats.total} tâches`;
-  } else if (language === "ar") {
-    todayTasksCount.textContent = `${todayStats.total} مهام`;
-  } else {
-    todayTasksCount.textContent = `${todayStats.total} tasks`;
+  if (todayTasksCount) {
+    if (language === "fr") {
+      todayTasksCount.textContent = `${todayStats.total} tâches`;
+    } else if (language === "ar") {
+      todayTasksCount.textContent = `${todayStats.total} مهام`;
+    } else {
+      todayTasksCount.textContent = `${todayStats.total} tasks`;
+    }
   }
 
   if (language === "fr") {
@@ -2261,80 +2864,222 @@ function getMonthLabel(year, month, language) {
   }).format(new Date(year, month, 1));
 }
 
-function renderTodayHabits(language) {
+function escapeHabitText(value) {
+  return String(value ?? "").replace(
+    /[&<>'"]/g,
+    (character) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[
+        character
+      ],
+  );
+}
+
+function getHabitWeekDates() {
+  const anchor = new Date();
+  anchor.setHours(0, 0, 0, 0);
+  const day = anchor.getDay();
+  const offset =
+    userPreferences.weekStart === "sunday" ? day : day === 0 ? 6 : day - 1;
+  anchor.setDate(anchor.getDate() - offset);
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(anchor);
+    date.setDate(anchor.getDate() + index);
+    return date;
+  });
+}
+
+function getHabitDisplayName(
+  habit,
+  dictionary = translations[currentLanguage],
+) {
+  return habit.name || dictionary[habit.nameKey] || "Habit";
+}
+
+function getHabitCategory(habit) {
+  return habit.category && habitCategories.includes(habit.category)
+    ? habit.category
+    : getDefaultHabitCategory(habit);
+}
+
+function getDefaultHabitCategory(habit) {
+  return (
+    defaultHabits.find((defaultHabit) => defaultHabit.id === habit.id)
+      ?.category || "Other"
+  );
+}
+
+function getHabitCategoryLabel(
+  category,
+  dictionary = translations[currentLanguage],
+) {
+  return dictionary[habitCategoryTranslationKeys[category]] || category;
+}
+
+function isMorningHabit(habit) {
+  if (!habit.time || habit.time === "all-day") return false;
+  const [hour, minute] = habit.time.split(":").map(Number);
+  if (
+    !Number.isInteger(hour) ||
+    !Number.isInteger(minute) ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    return false;
+  }
+  const totalMinutes = hour * 60 + minute;
+  return totalMinutes >= 300 && totalMinutes < 720;
+}
+
+function getFilteredHabits(dictionary) {
+  const query = habitSearchQuery.trim().toLowerCase();
+  return habits.filter((habit) => {
+    const name = getHabitDisplayName(habit, dictionary);
+    const target = habit.target || dictionary[habit.targetKey] || "";
+    const category = getHabitCategory(habit);
+    const categoryLabel = getHabitCategoryLabel(category, dictionary);
+    const schedule = habit.schedule || {};
+    const scheduledDays = Array.isArray(schedule.days)
+      ? schedule.days.join(" ")
+      : "";
+    const searchText = `${name} ${target} ${category} ${categoryLabel} ${habit.time || ""} ${schedule.type || ""} ${scheduledDays}`;
+    const matchesSearch = !query || searchText.toLowerCase().includes(query);
+    const matchesFilter =
+      activeHabitFilter === "all" ||
+      (activeHabitFilter === "morning"
+        ? isMorningHabit(habit)
+        : getHabitCategory(habit) === activeHabitFilter);
+    return matchesSearch && matchesFilter;
+  });
+}
+
+function renderHabitFilters(dictionary = translations[currentLanguage]) {
+  if (!habitFilters) return;
+  const counts = habitCategories.reduce((result, category) => {
+    result[category] = habits.filter(
+      (habit) => getHabitCategory(habit) === category,
+    ).length;
+    return result;
+  }, {});
+  const filters = [
+    { id: "all", label: dictionary.allHabits, count: habits.length },
+    {
+      id: "morning",
+      label: dictionary.morning,
+      count: habits.filter(isMorningHabit).length,
+    },
+    ...habitCategories
+      .filter((category) => counts[category] > 0)
+      .map((category) => ({
+        id: category,
+        label: getHabitCategoryLabel(category, dictionary),
+        count: counts[category],
+      })),
+  ];
+  if (!filters.some((filter) => filter.id === activeHabitFilter))
+    activeHabitFilter = "all";
+  habitFilters.innerHTML = filters
+    .map(
+      (filter) =>
+        `<button class="habit-filter${filter.id === activeHabitFilter ? " is-active" : ""}" type="button" role="tab" aria-selected="${filter.id === activeHabitFilter}" data-habit-filter="${escapeHabitText(filter.id)}">${escapeHabitText(filter.label)} <span>(${filter.count})</span></button>`,
+    )
+    .join("");
+}
+
+function renderReferenceHabitList(language) {
   const dictionary = translations[language];
-
-  habitList.innerHTML = "";
-
-  if (habits.length === 0) {
-    habitList.innerHTML = `
-    <div class="empty-state">
-      <strong>No habits yet</strong>
-      <p>Create your first habit to start building consistency.</p>
-    </div>
-  `;
-
+  if (!habitList) return;
+  const dates = getHabitWeekDates();
+  const locale = { en: "en-US", fr: "fr-FR", ar: "ar-MA" }[language] || "en-US";
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  renderHabitFilters(dictionary);
+  const visibleHabits = getFilteredHabits(dictionary);
+  if (!visibleHabits.length) {
+    const title = habits.length
+      ? dictionary.noMatchingHabits
+      : dictionary.noHabitsYet;
+    const description = habits.length
+      ? dictionary.tryAnotherFilter
+      : dictionary.createFirstHabit;
+    habitList.innerHTML = `<div class="empty-state"><strong>${escapeHabitText(title)}</strong><p>${escapeHabitText(description)}</p></div>`;
     return;
   }
+  habitList.innerHTML = visibleHabits
+    .map((habit) => {
+      const habitName = getHabitDisplayName(habit, dictionary);
+      const target = habit.target || dictionary[habit.targetKey] || "Daily";
+      const category = getHabitCategory(habit);
+      const scheduledDays = dates.filter((date) =>
+        shouldCountHabitOnDate(
+          habit,
+          date.getFullYear(),
+          date.getMonth(),
+          date.getDate(),
+        ),
+      ).length;
+      const completedDays = dates.filter((date) => {
+        const key = createDateKey(
+          date.getFullYear(),
+          date.getMonth(),
+          date.getDate(),
+        );
+        return (
+          date <= today &&
+          shouldCountHabitOnDate(
+            habit,
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate(),
+          ) &&
+          trackerData[habit.id]?.[key] === "completed"
+        );
+      }).length;
+      const dayButtons = dates
+        .map((date) => {
+          const dateKey = createDateKey(
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate(),
+          );
+          const scheduled = shouldCountHabitOnDate(
+            habit,
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate(),
+          );
+          const isFuture = date > today;
+          const completed =
+            scheduled &&
+            !isFuture &&
+            trackerData[habit.id]?.[dateKey] === "completed";
+          const dayLabel = new Intl.DateTimeFormat(locale, { weekday: "short" })
+            .format(date)
+            .replace(".", "");
+          const accessibleDate = new Intl.DateTimeFormat(locale, {
+            weekday: "long",
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+          }).format(date);
+          const stateClass = completed
+            ? " is-complete"
+            : !scheduled
+              ? " is-unavailable"
+              : isFuture
+                ? " is-future"
+                : "";
+          return `<div class="habit-day-column"><span class="habit-day-label">${escapeHabitText(dayLabel)}</span><button class="habit-day${stateClass}" type="button" data-habit-id="${escapeHabitText(habit.id)}" data-date="${dateKey}" aria-label="${escapeHabitText(habitName)}: ${escapeHabitText(accessibleDate)}" aria-pressed="${completed}" ${!scheduled || isFuture ? "disabled" : ""}>${completed ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12 4 4 8-9"></path></svg>' : ""}</button></div>`;
+        })
+        .join("");
+      return `<article class="reference-habit-row"><div class="reference-habit-icon reference-habit-icon--${escapeHabitText(habit.color || "blue")}" aria-hidden="true">${escapeHabitText(habit.icon || "•")}</div><div class="reference-habit-copy"><h3>${escapeHabitText(habitName)}</h3><p>${escapeHabitText(target)} <span>· ${escapeHabitText(getHabitCategoryLabel(category, dictionary))}</span></p></div><div class="habit-week-scroll" tabindex="0" aria-label="${escapeHabitText(habitName)} weekly completion"><div class="habit-week-grid">${dayButtons}</div></div><span class="habit-week-count">${completedDays} / ${scheduledDays}</span><div class="habit-actions"><button class="habit-more-button" type="button" aria-haspopup="true" aria-expanded="false" aria-label="${escapeHabitText(dictionary.manageHabitActions)} ${escapeHabitText(habitName)}">⋮</button><div class="habit-actions-menu" role="group" aria-label="${escapeHabitText(dictionary.manageHabitActions)} ${escapeHabitText(habitName)}" hidden><button type="button" data-habit-action="edit" data-habit-id="${escapeHabitText(habit.id)}">${escapeHabitText(dictionary.editAction)}</button><button type="button" data-habit-action="delete" data-habit-id="${escapeHabitText(habit.id)}">${escapeHabitText(dictionary.deleteHabit)}</button></div></div></article>`;
+    })
+    .join("");
+}
 
-  const realToday = new Date();
-
-  const todaysScheduledHabits = habits.filter((habit) =>
-    isHabitScheduledOnDate(
-      habit,
-      realToday.getFullYear(),
-      realToday.getMonth(),
-      realToday.getDate(),
-    ),
-  );
-
-  todaysScheduledHabits.forEach((habit) => {
-    const isCompleted = isHabitCompletedToday(habit.id);
-
-    const article = document.createElement("article");
-    article.className = `habit-row${isCompleted ? " is-complete" : ""}`;
-
-    const habitName = habit.name || dictionary[habit.nameKey] || "Habit";
-
-    const habitTarget = habit.target || dictionary[habit.targetKey] || "";
-
-    const timeText =
-      habit.time === "all-day"
-        ? dictionary.allDay
-        : habit.time || dictionary.allDay;
-
-    article.innerHTML = `
-      <div class="habit-row__icon habit-row__icon--${habit.color}" aria-hidden="true">
-        ${habit.icon}
-      </div>
-
-      <div class="habit-row__copy">
-        <h3>${habitName}</h3>
-
-        <p>
-          <span>${dictionary.target}</span>
-          ·
-          <span>${habitTarget}</span>
-        </p>
-      </div>
-
-      <span class="habit-row__time">${timeText}</span>
-
-      <button
-        class="habit-check${isCompleted ? " is-checked" : ""}"
-        type="button"
-        aria-label="Mark ${habitName} complete"
-        aria-pressed="${isCompleted}"
-        data-habit-id="${habit.id}"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m6 12 4 4 8-9"></path>
-        </svg>
-      </button>
-    `;
-
-    habitList.appendChild(article);
-  });
+function renderTodayHabits(language) {
+  renderReferenceHabitList(language);
 }
 
 function renderTracker(language) {
@@ -2437,6 +3182,49 @@ function closeLanguageMenu() {
   languageTrigger.setAttribute("aria-expanded", "false");
 }
 
+let connectionStatusTimeout = null;
+let wasOffline = !navigator.onLine;
+
+function showConnectionStatus(messageKey, state) {
+  if (!connectionStatus) return;
+  connectionStatus.dataset.i18n = messageKey;
+  connectionStatus.dataset.state = state;
+  connectionStatus.textContent = translations[currentLanguage][messageKey];
+  connectionStatus.hidden = false;
+}
+
+function updateConnectionStatus() {
+  if (!connectionStatus) return;
+  clearTimeout(connectionStatusTimeout);
+
+  if (!navigator.onLine) {
+    wasOffline = true;
+    showConnectionStatus("offlineMode", "offline");
+    return;
+  }
+
+  if (wasOffline) {
+    wasOffline = false;
+    showConnectionStatus("connectionRestored", "online");
+    connectionStatusTimeout = setTimeout(() => {
+      if (navigator.onLine) connectionStatus.hidden = true;
+    }, 5000);
+  } else {
+    connectionStatus.hidden = true;
+  }
+}
+
+window.addEventListener("offline", () => {
+  wasOffline = true;
+  updateConnectionStatus();
+});
+
+window.addEventListener("online", () => {
+  updateConnectionStatus();
+});
+
+updateConnectionStatus();
+
 function setLanguage(language) {
   const safeLanguage = translations[language] ? language : "en";
   const dictionary = translations[safeLanguage];
@@ -2445,7 +3233,6 @@ function setLanguage(language) {
   document.documentElement.lang = safeLanguage;
   document.documentElement.dir = safeLanguage === "ar" ? "rtl" : "ltr";
   languageCode.textContent = safeLanguage.toUpperCase();
-
   document.querySelectorAll("[data-i18n]").forEach((element) => {
     const key = element.dataset.i18n;
     if (dictionary[key]) element.textContent = dictionary[key];
@@ -2455,6 +3242,15 @@ function setLanguage(language) {
     const key = element.dataset.i18nAria;
     if (dictionary[key]) element.setAttribute("aria-label", dictionary[key]);
   });
+
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((element) => {
+    const key = element.dataset.i18nPlaceholder;
+    if (dictionary[key]) element.setAttribute("placeholder", dictionary[key]);
+  });
+
+  if (habitSearchInput) {
+    habitSearchInput.placeholder = dictionary.searchHabits;
+  }
 
   document.querySelectorAll("[data-lang]").forEach((button) => {
     button.setAttribute(
@@ -2497,8 +3293,8 @@ function renderManageHabits(language) {
   if (habits.length === 0) {
     manageHabitsList.innerHTML = `
     <div class="empty-state">
-      <strong>No habits yet</strong>
-      <p>Add a habit to start tracking your progress.</p>
+      <strong>${escapeHabitText(dictionary.noHabitsYet)}</strong>
+      <p>${escapeHabitText(dictionary.manageHabitsEmpty)}</p>
     </div>
   `;
 
@@ -2556,12 +3352,17 @@ function renderManageHabits(language) {
 
 function openManageHabitsModal() {
   renderManageHabits(currentLanguage);
+  manageHabitsPreviousFocus = document.activeElement;
   manageHabitsModal.classList.add("is-open");
   manageHabitsModal.setAttribute("aria-hidden", "false");
   document.body.style.overflow = "hidden";
 }
 
 function closeManageHabitsModal() {
+  if (manageHabitsPreviousFocus?.isConnected) {
+    manageHabitsPreviousFocus.focus();
+  }
+  manageHabitsPreviousFocus = null;
   manageHabitsModal.classList.remove("is-open");
   manageHabitsModal.setAttribute("aria-hidden", "true");
 
@@ -2618,7 +3419,7 @@ if (settingsNameInput) {
   settingsNameInput.addEventListener("input", () => {
     const name = settingsNameInput.value.trim();
 
-    const previewName = name || "HabitFlow User";
+    const previewName = name || "Tracki Rask User";
 
     settingsNamePreview.textContent = previewName;
 
@@ -2680,17 +3481,17 @@ if (importDataButton && importDataInput) {
   });
 
   if (logoutButton) {
-  logoutButton.addEventListener("click", async () => {
-    const confirmed = await openConfirmModal(
-      "Are you sure you want to log out?",
-      "Log out",
-    );
+    logoutButton.addEventListener("click", async () => {
+      const confirmed = await openConfirmModal(
+        "Are you sure you want to log out?",
+        "Log out",
+      );
 
-    if (!confirmed) return;
+      if (!confirmed) return;
 
-    await logoutUser();
-  });
-}
+      await logoutUser();
+    });
+  }
 }
 
 if (importDataInput) {
@@ -2723,7 +3524,7 @@ if (importDataInput) {
 
       showToast(translations[currentLanguage].importSuccess);
     } catch (error) {
-      console.error("Failed to import HabitFlow backup:", error);
+      console.error("Failed to import Tracki Rask backup:", error);
 
       showToast(translations[currentLanguage].importError, "error");
     } finally {
@@ -2778,6 +3579,7 @@ habitForm.addEventListener("submit", (event) => {
   const time = habitTimeInput.value || "all-day";
   const icon = habitIconInput.value;
   const color = habitColorInput.value;
+  const category = habitCategoryInput?.value || "Other";
   const scheduleType = habitScheduleInput.value;
 
   const scheduleDays = scheduleType === "custom" ? getSelectedCustomDays() : [];
@@ -2803,6 +3605,7 @@ habitForm.addEventListener("submit", (event) => {
         icon,
         color,
         time,
+        category,
 
         schedule: {
           type: scheduleType,
@@ -2818,6 +3621,7 @@ habitForm.addEventListener("submit", (event) => {
       icon,
       color,
       time,
+      category,
       createdAt: getTodayDateKey(),
 
       schedule: {
@@ -2843,7 +3647,26 @@ habitForm.addEventListener("submit", (event) => {
   closeHabitForm();
 });
 
-manageHabitsButton.addEventListener("click", openManageHabitsModal);
+manageHabitsButton?.addEventListener("click", openManageHabitsModal);
+
+habitAddButton?.addEventListener("click", () => {
+  openManageHabitsModal();
+  setTimeout(() => openHabitForm(), 0);
+});
+
+habitSearchInput?.addEventListener("input", (event) => {
+  habitSearchQuery = event.target.value;
+  renderTodayHabits(currentLanguage);
+});
+
+habitFilters?.addEventListener("click", (event) => {
+  const filterButton = event.target.closest("[data-habit-filter]");
+  if (!filterButton) return;
+  activeHabitFilter = filterButton.dataset.habitFilter;
+  renderTodayHabits(currentLanguage);
+});
+
+openSettingsNav?.addEventListener("click", openSettingsModal);
 
 closeManageHabitsButton.addEventListener("click", closeManageHabitsModal);
 
@@ -2873,7 +3696,7 @@ manageHabitsList.addEventListener("click", (event) => {
   if (deleteButton) {
     const habitId = deleteButton.dataset.habitId;
 
-    deleteHabit(habitId);
+    requestHabitDeletion(habitId, "manage");
   }
 });
 
@@ -2882,6 +3705,16 @@ function openHabitForm(habit = null) {
   addHabitButton.hidden = true;
 
   editingHabitId = habit ? habit.id : null;
+  if (habitFormTitle) {
+    habitFormTitle.textContent = habit
+      ? translations[currentLanguage].editHabit
+      : translations[currentLanguage].addHabit;
+  }
+  if (habitFormEyebrow) {
+    habitFormEyebrow.textContent = habit
+      ? translations[currentLanguage].editingHabit
+      : translations[currentLanguage].newHabit;
+  }
 
   if (habit) {
     const dictionary = translations[currentLanguage];
@@ -2894,6 +3727,7 @@ function openHabitForm(habit = null) {
 
     habitIconInput.value = habit.icon || "✦";
     habitColorInput.value = habit.color || "green";
+    if (habitCategoryInput) habitCategoryInput.value = getHabitCategory(habit);
 
     const schedule = habit.schedule || {
       type: "everyday",
@@ -2917,6 +3751,12 @@ function openHabitForm(habit = null) {
 function closeHabitForm() {
   habitForm.hidden = true;
   addHabitButton.hidden = false;
+  if (habitFormTitle) {
+    habitFormTitle.textContent = translations[currentLanguage].addHabit;
+  }
+  if (habitFormEyebrow) {
+    habitFormEyebrow.textContent = translations[currentLanguage].newHabit;
+  }
 
   editingHabitId = null;
 
@@ -2955,6 +3795,41 @@ function deleteHabit(habitId) {
   renderStats(currentLanguage);
   renderAnalytics();
   renderAnalyticsCharts();
+}
+
+async function requestHabitDeletion(habitId, origin) {
+  if (habitDeletionPending) return;
+
+  const habit = habits.find((item) => item.id === habitId);
+  if (!habit) return;
+
+  habitDeletionPending = true;
+  try {
+    const dictionary = translations[currentLanguage];
+    const habitName = getHabitDisplayName(habit, dictionary);
+    const message = dictionary.deleteHabitConfirmMessage.replace(
+      "{habitName}",
+      habitName,
+    );
+    const confirmed = await openConfirmModal(
+      message,
+      dictionary.deleteHabitConfirmTitle,
+      dictionary.confirmDeleteHabit,
+      dictionary.cancel,
+    );
+    if (!confirmed || !habits.some((item) => item.id === habitId)) return;
+
+    deleteHabit(habitId);
+
+    const focusTarget =
+      origin === "manage"
+        ? manageHabitsList?.querySelector(".edit-habit") ||
+          closeManageHabitsButton
+        : habitList?.querySelector(".habit-more-button") || habitAddButton;
+    focusTarget?.focus();
+  } finally {
+    habitDeletionPending = false;
+  }
 }
 
 languageTrigger.addEventListener("click", (event) => {
@@ -2997,17 +3872,104 @@ document.addEventListener("keydown", trapFocusInsideModal);
 mobileMenuButton.addEventListener("click", openSidebar);
 sidebarOverlay.addEventListener("click", closeSidebar);
 
+function syncNavigationToHash() {
+  const hash = window.location.hash;
+  document
+    .querySelector(".main-content")
+    ?.classList.toggle("tracker-mode", hash === "#habit-tracker");
+  const activeLink = [...document.querySelectorAll("a.nav-link")].find(
+    (link) => link.hash === hash,
+  );
+  if (!activeLink) return;
+  document
+    .querySelectorAll(".nav-link.active")
+    .forEach((link) => link.classList.remove("active"));
+  document
+    .querySelectorAll("a.nav-link[aria-current]")
+    .forEach((link) => link.removeAttribute("aria-current"));
+  activeLink.classList.add("active");
+  activeLink.setAttribute("aria-current", "page");
+}
+
+window.addEventListener("hashchange", syncNavigationToHash);
+
 document.querySelectorAll(".nav-link").forEach((link) => {
   link.addEventListener("click", () => {
     document
       .querySelectorAll(".nav-link")
       .forEach((item) => item.classList.remove("active"));
     link.classList.add("active");
+    if (link.matches("a.nav-link")) {
+      document
+        .querySelectorAll("a.nav-link[aria-current]")
+        .forEach((item) => item.removeAttribute("aria-current"));
+      link.setAttribute("aria-current", "page");
+    }
     closeSidebar();
+
+    const target = link.getAttribute("href")?.replace(/^#/, "");
+    if (target) {
+      document
+        .querySelector(".main-content")
+        ?.classList.toggle("tracker-mode", target === "habit-tracker");
+      document.dispatchEvent(
+        new CustomEvent("ener:navigate", {
+          detail: { target },
+        }),
+      );
+    }
   });
 });
 
+syncNavigationToHash();
+
 habitList.addEventListener("click", (event) => {
+  const actionButton = event.target.closest("[data-habit-action]");
+  if (actionButton) {
+    const habit = habits.find(
+      (item) => item.id === actionButton.dataset.habitId,
+    );
+    if (!habit) return;
+    if (actionButton.dataset.habitAction === "edit") {
+      openManageHabitsModal();
+      openHabitForm(habit);
+    } else if (actionButton.dataset.habitAction === "delete") {
+      requestHabitDeletion(habit.id, "habit-list");
+    }
+    return;
+  }
+
+  const dayButton = event.target.closest(".habit-day");
+  if (dayButton && !dayButton.disabled) {
+    const habitId = dayButton.dataset.habitId;
+    const dateKey = dayButton.dataset.date;
+    if (!trackerData[habitId] || typeof trackerData[habitId] !== "object")
+      trackerData[habitId] = {};
+    if (trackerData[habitId][dateKey] === "completed")
+      delete trackerData[habitId][dateKey];
+    else trackerData[habitId][dateKey] = "completed";
+    saveAppData();
+    renderTodayHabits(currentLanguage);
+    renderTracker(currentLanguage);
+    renderStats(currentLanguage);
+    renderAnalytics();
+    renderAnalyticsCharts();
+    return;
+  }
+  const moreButton = event.target.closest(".habit-more-button");
+  if (moreButton) {
+    const menu = moreButton.nextElementSibling;
+    const isOpen = menu && menu.hidden;
+    habitList.querySelectorAll(".habit-actions-menu").forEach((item) => {
+      item.hidden = true;
+      item.previousElementSibling.setAttribute("aria-expanded", "false");
+    });
+    if (isOpen) {
+      menu.hidden = false;
+      moreButton.setAttribute("aria-expanded", "true");
+    }
+    return;
+  }
   const button = event.target.closest(".habit-check");
 
   if (!button) {
@@ -3038,6 +4000,16 @@ habitList.addEventListener("click", (event) => {
   renderAnalyticsCharts();
 
   /*==================== */
+});
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest(".habit-actions")) return;
+  habitList
+    .querySelectorAll(".habit-actions-menu:not([hidden])")
+    .forEach((menu) => {
+      menu.hidden = true;
+      menu.previousElementSibling.setAttribute("aria-expanded", "false");
+    });
 });
 
 document.querySelectorAll("[data-month-action]").forEach((button) => {
@@ -3128,95 +4100,12 @@ window.addEventListener("appinstalled", () => {
     installAppBtn.hidden = true;
   }
 
-  console.log("HabitFlow installed ✅");
+  console.log("Tracki Rask installed ✅");
 });
 
 /* =========================
    LIGHT / DARK MODE
 ========================= */
 
-const themeToggle = document.getElementById("theme-toggle");
-const themeIcon = document.getElementById("theme-icon");
-
-const authThemeToggle = document.getElementById("auth-theme-toggle");
-const authThemeIcon = document.getElementById("auth-theme-icon");
-
-
-function setTheme(theme) {
-
-  document.documentElement.setAttribute(
-    "data-theme",
-    theme
-  );
-
-  localStorage.setItem(
-    "habitflow-theme",
-    theme
-  );
-
-  const icon =
-    theme === "dark"
-      ? "☀️"
-      : "🌙";
-
-
-  if (themeIcon) {
-    themeIcon.textContent = icon;
-  }
-
-  if (authThemeIcon) {
-    authThemeIcon.textContent = icon;
-  }
-
-}
-
-
-function toggleTheme() {
-
-  const currentTheme =
-    document.documentElement.getAttribute(
-      "data-theme"
-    );
-
-  const newTheme =
-    currentTheme === "dark"
-      ? "light"
-      : "dark";
-
-  setTheme(newTheme);
-
-}
-
-
-/* Load saved theme */
-
-const savedTheme =
-  localStorage.getItem(
-    "habitflow-theme"
-  ) || "light";
-
-setTheme(savedTheme);
-
-
-/* Dashboard button */
-
-if (themeToggle) {
-
-  themeToggle.addEventListener(
-    "click",
-    toggleTheme
-  );
-
-}
-
-
-/* Login button */
-
-if (authThemeToggle) {
-
-  authThemeToggle.addEventListener(
-    "click",
-    toggleTheme
-  );
-
-}
+document.documentElement.setAttribute("data-theme", "dark");
+localStorage.setItem("habitflow-theme", "dark");
