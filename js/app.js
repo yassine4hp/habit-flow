@@ -86,6 +86,7 @@ async function checkExistingSession() {
     if (session) {
       authScreen.hidden = true;
       appShell.hidden = false;
+      await initializeHabitCloudData();
     } else {
       authScreen.hidden = false;
       appShell.hidden = true;
@@ -422,6 +423,8 @@ loginForm.addEventListener("submit", async (event) => {
     authScreen.hidden = true;
     appShell.hidden = false;
 
+    await initializeHabitCloudData();
+
     window.scrollTo(0, 0);
   } catch (error) {
     console.error("Login error:", error);
@@ -588,6 +591,7 @@ verificationForm.addEventListener("submit", async (event) => {
     authScreen.hidden = true;
     appShell.hidden = false;
 
+    await initializeHabitCloudData();
     window.scrollTo({
       top: 0,
       behavior: "instant",
@@ -1339,6 +1343,445 @@ function saveAppData() {
     localStorage.setItem("habitflow-tracker", JSON.stringify(trackerData));
   } catch (error) {
     console.error("Failed to save Tracki Rask data:", error);
+  }
+}
+
+/* =========================================================
+   TRACKI RASK — SUPABASE HABITS DATA LAYER
+   ========================================================= */
+
+const HABIT_TABLE = "habits";
+const HABIT_COMPLETION_TABLE = "habit_completions";
+
+let habitCloudUserId = null;
+
+/**
+ * Get the currently authenticated Supabase user.
+ */
+async function getHabitCloudUserId() {
+  const {
+    data: { user },
+    error,
+  } = await supabaseClient.auth.getUser();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!user) {
+    throw new Error("No authenticated user found.");
+  }
+
+  habitCloudUserId = user.id;
+
+  return user.id;
+}
+
+/**
+ * Convert application habit data into a Supabase row.
+ */
+function mapHabitToSupabaseRow(habit, userId) {
+  const name = typeof habit.name === "string" ? habit.name.trim() : "";
+
+  const nameKey = typeof habit.nameKey === "string" ? habit.nameKey.trim() : "";
+
+  const target = typeof habit.target === "string" ? habit.target.trim() : "";
+
+  const targetKey =
+    typeof habit.targetKey === "string" ? habit.targetKey.trim() : "";
+
+  let scheduleType = ["everyday", "weekdays", "custom"].includes(
+    habit.schedule?.type,
+  )
+    ? habit.schedule.type
+    : "everyday";
+
+  let scheduleDays = Array.isArray(habit.schedule?.days)
+    ? [...new Set(habit.schedule.days.map(Number))].filter(
+        (day) => Number.isInteger(day) && day >= 0 && day <= 6,
+      )
+    : [];
+
+  if (scheduleType === "custom" && scheduleDays.length === 0) {
+    scheduleType = "everyday";
+  }
+
+  if (scheduleType !== "custom") {
+    scheduleDays = [];
+  }
+  const validDate =
+    typeof habit.createdAt === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(habit.createdAt);
+
+  return {
+    id: String(habit.id),
+    user_id: userId,
+
+    name: name || null,
+    name_key: nameKey || null,
+
+    target: target || null,
+    target_key: targetKey || null,
+
+    icon: habit.icon || "✦",
+    color: habit.color || "violet",
+
+    time: /^(all-day|([01]\d|2[0-3]):[0-5]\d)$/.test(habit.time || "all-day")
+      ? habit.time || "all-day"
+      : "all-day",
+
+    category: habitCategories.includes(habit.category)
+      ? habit.category
+      : "Other",
+
+    schedule_type: scheduleType,
+    schedule_days: scheduleDays,
+
+    start_date: validDate ? habit.createdAt : getTodayDateKey(),
+  };
+}
+
+/**
+ * Convert a Supabase habit row into application format.
+ */
+function mapSupabaseRowToHabit(row) {
+  return {
+    id: row.id,
+
+    name: row.name || undefined,
+    nameKey: row.name_key || undefined,
+
+    target: row.target || undefined,
+    targetKey: row.target_key || undefined,
+
+    icon: row.icon || "✦",
+    color: row.color || "violet",
+    time: row.time || "all-day",
+
+    category: row.category || "Other",
+
+    createdAt: row.start_date,
+
+    schedule: {
+      type: row.schedule_type || "everyday",
+      days: Array.isArray(row.schedule_days)
+        ? row.schedule_days.map(Number)
+        : [],
+    },
+  };
+}
+
+/**
+ * Convert Supabase completion records into trackerData.
+ */
+function mapSupabaseCompletionsToTracker(rows) {
+  const result = {};
+
+  for (const row of rows || []) {
+    if (!result[row.habit_id]) {
+      result[row.habit_id] = {};
+    }
+
+    result[row.habit_id][row.completed_on] = "completed";
+  }
+
+  return result;
+}
+
+/**
+ * Fetch the authenticated user's habits and completions.
+ */
+async function loadHabitsFromSupabase() {
+  const userId = await getHabitCloudUserId();
+
+  const [habitsResult, completionsResult] = await Promise.all([
+    supabaseClient
+      .from(HABIT_TABLE)
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true }),
+
+    supabaseClient
+      .from(HABIT_COMPLETION_TABLE)
+      .select("habit_id, completed_on")
+      .eq("user_id", userId),
+  ]);
+
+  if (habitsResult.error) {
+    throw habitsResult.error;
+  }
+
+  if (completionsResult.error) {
+    throw completionsResult.error;
+  }
+
+  return {
+    habits: (habitsResult.data || []).map(mapSupabaseRowToHabit),
+
+    trackerData: mapSupabaseCompletionsToTracker(completionsResult.data),
+  };
+}
+
+/**
+ * Insert or update one habit.
+ */
+async function saveHabitToSupabase(habit) {
+  const userId = habitCloudUserId || (await getHabitCloudUserId());
+
+  const row = mapHabitToSupabaseRow(habit, userId);
+
+  if (!row.name && !row.name_key) {
+    throw new Error("Habit name is required.");
+  }
+
+  if (!row.target && !row.target_key) {
+    throw new Error("Habit target is required.");
+  }
+
+  const { error } = await supabaseClient.from(HABIT_TABLE).upsert(row, {
+    onConflict: "user_id,id",
+  });
+
+  if (error) {
+    throw error;
+  }
+}
+
+/**
+ * Delete one habit.
+ * Its completions are removed by the database foreign key.
+ */
+async function deleteHabitFromSupabase(habitId) {
+  const userId = habitCloudUserId || (await getHabitCloudUserId());
+
+  const { data, error } = await supabaseClient
+    .from(HABIT_TABLE)
+    .delete()
+    .eq("user_id", userId)
+    .eq("id", habitId)
+    .select("id");
+
+  if (error) throw error;
+
+  if (!data || data.length === 0) {
+    throw new Error("Habit was not deleted from Supabase.");
+  }
+}
+
+/**
+ * Add or remove a daily completion.
+ */
+async function setHabitCompletionInSupabase(habitId, dateKey, completed) {
+  const userId = habitCloudUserId || (await getHabitCloudUserId());
+
+  if (completed) {
+    const { error } = await supabaseClient.from(HABIT_COMPLETION_TABLE).upsert(
+      {
+        user_id: userId,
+        habit_id: habitId,
+        completed_on: dateKey,
+      },
+      {
+        onConflict: "user_id,habit_id,completed_on",
+        ignoreDuplicates: true,
+      },
+    );
+
+    if (error) {
+      throw error;
+    }
+
+    return;
+  }
+
+  const { error } = await supabaseClient
+    .from(HABIT_COMPLETION_TABLE)
+    .delete()
+    .eq("user_id", userId)
+    .eq("habit_id", habitId)
+    .eq("completed_on", dateKey);
+
+  if (error) {
+    throw error;
+  }
+}
+
+/* =========================================================
+   TRACKI RASK — CLOUD COMPLETION HANDLER
+   ========================================================= */
+
+const pendingHabitCompletionKeys = new Set();
+
+async function toggleHabitCompletionOnCloud(habitId, dateKey) {
+  const requestKey = `${habitId}:${dateKey}`;
+
+  if (pendingHabitCompletionKeys.has(requestKey)) return;
+
+  if (!navigator.onLine) {
+    showToast("Internet connection required to sync this completion.", "error");
+    return;
+  }
+
+  pendingHabitCompletionKeys.add(requestKey);
+
+  const wasCompleted = trackerData[habitId]?.[dateKey] === "completed";
+
+  const nextCompleted = !wasCompleted;
+
+  try {
+    // Persist to Supabase before updating the interface.
+    await setHabitCompletionInSupabase(habitId, dateKey, nextCompleted);
+
+    if (!trackerData[habitId] || typeof trackerData[habitId] !== "object") {
+      trackerData[habitId] = {};
+    }
+
+    if (nextCompleted) {
+      trackerData[habitId][dateKey] = "completed";
+    } else {
+      delete trackerData[habitId][dateKey];
+
+      if (Object.keys(trackerData[habitId]).length === 0) {
+        delete trackerData[habitId];
+      }
+    }
+
+    // LocalStorage backup.
+    saveAppData();
+
+    renderTodayHabits(currentLanguage);
+    renderTracker(currentLanguage);
+    renderStats(currentLanguage);
+    renderAnalytics();
+    renderAnalyticsCharts();
+  } catch (error) {
+    console.error("Completion sync failed:", error);
+
+    showToast(`Could not sync completion: ${error.message}`, "error");
+  } finally {
+    pendingHabitCompletionKeys.delete(requestKey);
+  }
+}
+
+/* =========================================================
+   TRACKI RASK — INITIAL HABIT CLOUD SYNC
+   ========================================================= */
+
+async function initializeHabitCloudData() {
+  if (!navigator.onLine) {
+    console.warn("Offline: keeping local habit data.");
+    return false;
+  }
+
+  try {
+    const userId = await getHabitCloudUserId();
+
+    const migrationKey = `tracki-rask-habits-migrated:${userId}`;
+    const localOwnerKey = "tracki-rask-local-owner";
+
+    const previousLocalOwner = localStorage.getItem(localOwnerKey);
+    const migrationDone = localStorage.getItem(migrationKey) === "true";
+
+    const cloudData = await loadHabitsFromSupabase();
+
+    // First-time migration: only claim unowned local data,
+    // or data already associated with this same user.
+    const canMigrateLocalData =
+      !migrationDone && (!previousLocalOwner || previousLocalOwner === userId);
+
+    if (cloudData.habits.length === 0 && canMigrateLocalData) {
+      const localHabits = [...habits];
+      const localTrackerData = JSON.parse(JSON.stringify(trackerData));
+
+      if (localHabits.length > 0) {
+        const habitRows = localHabits.map((habit) =>
+          mapHabitToSupabaseRow(habit, userId),
+        );
+
+        const { error: habitsError } = await supabaseClient
+          .from(HABIT_TABLE)
+          .upsert(habitRows, {
+            onConflict: "user_id,id",
+          });
+
+        if (habitsError) throw habitsError;
+      }
+
+      const localHabitIds = new Set(
+        localHabits.map((habit) => String(habit.id)),
+      );
+
+      const completionRows = [];
+
+      for (const [habitId, dates] of Object.entries(localTrackerData)) {
+        if (!localHabitIds.has(String(habitId))) continue;
+
+        if (!dates || typeof dates !== "object") continue;
+
+        for (const [dateKey, status] of Object.entries(dates)) {
+          if (status !== "completed") continue;
+
+          const parsedDate = new Date(`${dateKey}T00:00:00.000Z`);
+
+          if (
+            !/^\d{4}-\d{2}-\d{2}$/.test(dateKey) ||
+            !Number.isFinite(parsedDate.getTime()) ||
+            parsedDate.toISOString().slice(0, 10) !== dateKey
+          ) {
+            continue;
+          }
+
+          completionRows.push({
+            user_id: userId,
+            habit_id: String(habitId),
+            completed_on: dateKey,
+          });
+        }
+      }
+
+      if (completionRows.length > 0) {
+        const { error: completionsError } = await supabaseClient
+          .from(HABIT_COMPLETION_TABLE)
+          .upsert(completionRows, {
+            onConflict: "user_id,habit_id,completed_on",
+            ignoreDuplicates: true,
+          });
+
+        if (completionsError) throw completionsError;
+      }
+    }
+
+    // Reload the authoritative cloud data after migration.
+    const finalCloudData = await loadHabitsFromSupabase();
+
+    habits = finalCloudData.habits;
+    trackerData = finalCloudData.trackerData;
+
+    localStorage.setItem(localOwnerKey, userId);
+    localStorage.setItem(migrationKey, "true");
+
+    // Keep LocalStorage as a local cache and backup.
+    saveAppData();
+
+    renderTodayHabits(currentLanguage);
+    renderManageHabits(currentLanguage);
+    renderTracker(currentLanguage);
+    renderStats(currentLanguage);
+    renderAnalytics();
+    renderAnalyticsCharts();
+
+    console.log("Habit cloud initialization completed.");
+
+    return true;
+  } catch (error) {
+    console.error("Habit cloud initialization failed:", error);
+
+    showToast(
+      "Could not load cloud habits. Your local data has been preserved.",
+      "error",
+    );
+
+    return false;
   }
 }
 
@@ -3441,7 +3884,9 @@ function closeSettingsModal() {
   }
 }
 
-addHabitButton.addEventListener("click", openHabitForm);
+addHabitButton.addEventListener("click", () => {
+  openHabitForm();
+});
 
 cancelHabitForm.addEventListener("click", closeHabitForm);
 
@@ -3571,7 +4016,7 @@ if (settingsModal) {
   });
 }
 
-habitForm.addEventListener("submit", (event) => {
+habitForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
   const name = habitNameInput.value.trim();
@@ -3584,67 +4029,91 @@ habitForm.addEventListener("submit", (event) => {
 
   const scheduleDays = scheduleType === "custom" ? getSelectedCustomDays() : [];
 
-  if (!name || !target) {
-    return;
-  }
+  if (!name || !target) return;
 
-  if (scheduleType === "custom" && scheduleDays.length === 0) {
-    return;
-  }
+  if (scheduleType === "custom" && scheduleDays.length === 0) return;
 
-  if (editingHabitId) {
-    const habitIndex = habits.findIndex((habit) => habit.id === editingHabitId);
+  const submitButton = habitForm.querySelector('[type="submit"]');
 
-    if (habitIndex !== -1) {
+  if (submitButton) submitButton.disabled = true;
+
+  try {
+    let habitToSave;
+
+    const habitIndex = editingHabitId
+      ? habits.findIndex((habit) => habit.id === editingHabitId)
+      : -1;
+
+    if (editingHabitId) {
+      if (habitIndex === -1) {
+        throw new Error("Habit not found.");
+      }
+
       const oldHabit = habits[habitIndex];
 
-      habits[habitIndex] = {
+      habitToSave = {
         ...oldHabit,
+        name,
+        nameKey: undefined,
+        target,
+        targetKey: undefined,
+        icon,
+        color,
+        time,
+        category,
+        schedule: {
+          type: scheduleType,
+          days: scheduleDays,
+        },
+      };
+    } else {
+      habitToSave = {
+        id: createHabitId(name),
         name,
         target,
         icon,
         color,
         time,
         category,
-
+        createdAt: getTodayDateKey(),
         schedule: {
           type: scheduleType,
           days: scheduleDays,
         },
       };
     }
-  } else {
-    const newHabit = {
-      id: createHabitId(name),
-      name,
-      target,
-      icon,
-      color,
-      time,
-      category,
-      createdAt: getTodayDateKey(),
 
-      schedule: {
-        type: scheduleType,
-        days: scheduleDays,
-      },
-    };
+    // Save to Supabase first.
+    await saveHabitToSupabase(habitToSave);
 
-    habits.push(newHabit);
+    // Update local application state after cloud success.
+    if (editingHabitId) {
+      habits[habitIndex] = habitToSave;
+    } else {
+      habits.push(habitToSave);
+      trackerData[habitToSave.id] = {};
+    }
 
-    trackerData[newHabit.id] = {};
+    // Keep a local backup.
+    saveAppData();
+
+    renderTodayHabits(currentLanguage);
+    renderManageHabits(currentLanguage);
+    renderTracker(currentLanguage);
+    renderStats(currentLanguage);
+    renderAnalytics();
+    renderAnalyticsCharts();
+
+    closeHabitForm();
+
+    showToast("Habit saved successfully.");
+  } catch (error) {
+    console.error("Habit save failed:", error);
+
+    showToast(`Could not save habit to Supabase: ${error.message}`, "error");
+  } finally {
+    if (submitButton) submitButton.disabled = false;
   }
-
-  saveAppData();
-
-  renderTodayHabits(currentLanguage);
-  renderManageHabits(currentLanguage);
-  renderTracker(currentLanguage);
-  renderStats(currentLanguage);
-  renderAnalytics();
-  renderAnalyticsCharts();
-
-  closeHabitForm();
 });
 
 manageHabitsButton?.addEventListener("click", openManageHabitsModal);
@@ -3782,7 +4251,11 @@ function createHabitId(name) {
   return `${baseId}-${Date.now()}`;
 }
 
-function deleteHabit(habitId) {
+async function deleteHabit(habitId) {
+  // Delete from Supabase first.
+  await deleteHabitFromSupabase(habitId);
+
+  // Update local state only after cloud success.
   habits = habits.filter((habit) => habit.id !== habitId);
 
   delete trackerData[habitId];
@@ -3795,6 +4268,8 @@ function deleteHabit(habitId) {
   renderStats(currentLanguage);
   renderAnalytics();
   renderAnalyticsCharts();
+
+  showToast("Habit deleted successfully.");
 }
 
 async function requestHabitDeletion(habitId, origin) {
@@ -3804,29 +4279,43 @@ async function requestHabitDeletion(habitId, origin) {
   if (!habit) return;
 
   habitDeletionPending = true;
+
   try {
     const dictionary = translations[currentLanguage];
     const habitName = getHabitDisplayName(habit, dictionary);
+
     const message = dictionary.deleteHabitConfirmMessage.replace(
       "{habitName}",
       habitName,
     );
+
     const confirmed = await openConfirmModal(
       message,
       dictionary.deleteHabitConfirmTitle,
       dictionary.confirmDeleteHabit,
       dictionary.cancel,
     );
-    if (!confirmed || !habits.some((item) => item.id === habitId)) return;
 
-    deleteHabit(habitId);
+    if (!confirmed || !habits.some((item) => item.id === habitId)) {
+      return;
+    }
+
+    await deleteHabit(habitId);
 
     const focusTarget =
       origin === "manage"
         ? manageHabitsList?.querySelector(".edit-habit") ||
           closeManageHabitsButton
         : habitList?.querySelector(".habit-more-button") || habitAddButton;
+
     focusTarget?.focus();
+  } catch (error) {
+    console.error("Habit deletion failed:", error);
+
+    showToast(
+      `Could not delete habit from Supabase: ${error.message}`,
+      "error",
+    );
   } finally {
     habitDeletionPending = false;
   }
@@ -3925,81 +4414,62 @@ syncNavigationToHash();
 
 habitList.addEventListener("click", (event) => {
   const actionButton = event.target.closest("[data-habit-action]");
+
   if (actionButton) {
     const habit = habits.find(
       (item) => item.id === actionButton.dataset.habitId,
     );
+
     if (!habit) return;
+
     if (actionButton.dataset.habitAction === "edit") {
       openManageHabitsModal();
       openHabitForm(habit);
     } else if (actionButton.dataset.habitAction === "delete") {
       requestHabitDeletion(habit.id, "habit-list");
     }
+
     return;
   }
 
+  // Weekly completion.
   const dayButton = event.target.closest(".habit-day");
+
   if (dayButton && !dayButton.disabled) {
-    const habitId = dayButton.dataset.habitId;
-    const dateKey = dayButton.dataset.date;
-    if (!trackerData[habitId] || typeof trackerData[habitId] !== "object")
-      trackerData[habitId] = {};
-    if (trackerData[habitId][dateKey] === "completed")
-      delete trackerData[habitId][dateKey];
-    else trackerData[habitId][dateKey] = "completed";
-    saveAppData();
-    renderTodayHabits(currentLanguage);
-    renderTracker(currentLanguage);
-    renderStats(currentLanguage);
-    renderAnalytics();
-    renderAnalyticsCharts();
+    void toggleHabitCompletionOnCloud(
+      dayButton.dataset.habitId,
+      dayButton.dataset.date,
+    );
+
     return;
   }
+
+  // Habit actions menu.
   const moreButton = event.target.closest(".habit-more-button");
+
   if (moreButton) {
     const menu = moreButton.nextElementSibling;
     const isOpen = menu && menu.hidden;
+
     habitList.querySelectorAll(".habit-actions-menu").forEach((item) => {
       item.hidden = true;
       item.previousElementSibling.setAttribute("aria-expanded", "false");
     });
+
     if (isOpen) {
       menu.hidden = false;
       moreButton.setAttribute("aria-expanded", "true");
     }
+
     return;
   }
+
+  // Daily habit completion.
   const button = event.target.closest(".habit-check");
 
-  if (!button) {
-    return;
-  }
+  if (!button || button.disabled) return;
 
-  const habitId = button.dataset.habitId;
-  const todayKey = getTodayDateKey();
-
-  if (!trackerData[habitId] || typeof trackerData[habitId] !== "object") {
-    trackerData[habitId] = {};
-  }
-
-  const isCurrentlyCompleted = trackerData[habitId][todayKey] === "completed";
-
-  if (isCurrentlyCompleted) {
-    delete trackerData[habitId][todayKey];
-  } else {
-    trackerData[habitId][todayKey] = "completed";
-  }
-
-  saveAppData();
-
-  renderTodayHabits(currentLanguage);
-  renderTracker(currentLanguage);
-  renderStats(currentLanguage);
-  renderAnalytics();
-  renderAnalyticsCharts();
-
-  /*==================== */
+  void toggleHabitCompletionOnCloud(button.dataset.habitId, getTodayDateKey());
 });
 
 document.addEventListener("click", (event) => {

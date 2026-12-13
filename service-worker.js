@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracki-rask-v2";
+const CACHE_NAME = "tracki-rask-v5";
 const APP_CACHE_PREFIX = "tracki-rask-";
 
 const STATIC_FILES = [
