@@ -2,6 +2,7 @@
    FINANCE TRACKER
 ========================= */
 const FINANCE_STORAGE_KEY = "ener_finance_transactions";
+const FINANCE_USER_STORAGE_KEY_PREFIX = `${FINANCE_STORAGE_KEY}:user:`;
 const financeView = document.getElementById("finance-tracker");
 const financeModal = document.getElementById("transaction-modal");
 const financeDeleteModal = document.getElementById("finance-delete-modal");
@@ -13,9 +14,20 @@ const financeTypeInputs = document.querySelectorAll(
 let financeTransactions = [];
 let financeInitialized = false;
 let financeStorageNeedsRecovery = false;
+let financeActiveUserId = null;
 let editingTransactionId = null;
 let financePendingDeleteId = null;
 let financeDeleteReturnFocus = null;
+let financeTransactionSubmissionPending = false;
+let pendingFinanceTransactionId = null;
+let pendingFinanceTransactionUserId = null;
+let pendingFinanceTransactionContextVersion = null;
+let financeDeletePending = false;
+let financeContextVersion = 0;
+let financeInitializationGeneration = 0;
+let financeOperationSequence = 0;
+let financeTransactionOperationToken = null;
+let financeDeleteOperationToken = null;
 
 const financeCategories = {
   income: ["Salary", "Freelance", "Business", "Investment", "Other"],
@@ -33,46 +45,8 @@ const financeCategories = {
 };
 
 function loadFinanceTransactions() {
-  let rawValue;
-  try {
-    rawValue = localStorage.getItem(FINANCE_STORAGE_KEY);
-  } catch (error) {
-    console.error("Failed to load finance transactions:", error);
-    markFinanceStorageForRecovery();
-    return;
-  }
-
-  if (rawValue === null) {
-    financeTransactions = [];
-    return;
-  }
-
-  let stored;
-  try {
-    stored = JSON.parse(rawValue);
-  } catch (error) {
-    console.error("Failed to parse finance transactions:", error);
-    markFinanceStorageForRecovery();
-    return;
-  }
-
-  if (!Array.isArray(stored)) {
-    markFinanceStorageForRecovery();
-    return;
-  }
-
-  const sanitized = sanitizeFinanceTransactions(stored);
-  if (
-    sanitized.length !== stored.length ||
-    stored.some(
-      (item, index) => !isCanonicalFinanceTransaction(item, sanitized[index]),
-    )
-  ) {
-    markFinanceStorageForRecovery();
-    return;
-  }
-
-  financeTransactions = sanitized;
+  financeTransactions = [];
+  financeStorageNeedsRecovery = false;
 }
 
 function isCanonicalFinanceTransaction(item, normalized) {
@@ -112,15 +86,75 @@ function notifyFinanceSaveFailure() {
   }
 }
 
-function saveFinanceTransactions() {
+function isFinanceContextCurrent(userId, contextVersion) {
+  return (
+    Boolean(userId) &&
+    financeActiveUserId === userId &&
+    financeContextVersion === contextVersion
+  );
+}
+
+function createFinanceOperationToken() {
+  financeOperationSequence += 1;
+  return financeOperationSequence;
+}
+
+function resetFinancePendingOperations() {
+  financeTransactionSubmissionPending = false;
+  financeTransactionOperationToken = null;
+  pendingFinanceTransactionId = null;
+  pendingFinanceTransactionUserId = null;
+  pendingFinanceTransactionContextVersion = null;
+  financeDeletePending = false;
+  financeDeleteOperationToken = null;
+
+  const submitButton = document.getElementById("submit-transaction");
+  const confirmButton = document.getElementById("confirm-finance-delete");
+  if (submitButton) submitButton.disabled = false;
+  if (confirmButton) confirmButton.disabled = false;
+}
+
+function handleFinanceAuthStateChange(userId) {
+  const nextUserId =
+    typeof userId === "string" && userId.trim() ? userId : null;
+  if (nextUserId === financeActiveUserId) return false;
+
+  financeContextVersion += 1;
+  financeInitializationGeneration += 1;
+  financeActiveUserId = nextUserId;
+  financeTransactions = [];
+  financeStorageNeedsRecovery = false;
+  resetFinancePendingOperations();
+  editingTransactionId = null;
+  financePendingDeleteId = null;
+  financeDeleteReturnFocus = null;
+
+  closeTransactionModal(true);
+  closeFinanceDeleteModal(true);
+  renderFinanceDashboard();
+  return true;
+}
+
+function saveFinanceTransactions(
+  userId,
+  transactionsSnapshot,
+  contextVersion,
+) {
+  if (!isFinanceContextCurrent(userId, contextVersion)) {
+    return false;
+  }
   if (financeStorageNeedsRecovery) {
     notifyFinanceStorageRecovery();
     return false;
   }
+  if (!userId) {
+    console.error("Finance changes cannot be saved without an authenticated user.");
+    return false;
+  }
   try {
     localStorage.setItem(
-      FINANCE_STORAGE_KEY,
-      JSON.stringify(financeTransactions),
+      getFinanceUserStorageKey(userId),
+      JSON.stringify(transactionsSnapshot),
     );
     return true;
   } catch (error) {
@@ -190,6 +224,170 @@ function sanitizeFinanceTransactions(value) {
       },
     ];
   });
+}
+
+function getFinanceUserStorageKey(userId) {
+  return `${FINANCE_USER_STORAGE_KEY_PREFIX}${userId}`;
+}
+
+function validateCloudFinanceTransactions(rows) {
+  if (!Array.isArray(rows)) {
+    throw new Error("Finance data returned from the server is not a list.");
+  }
+
+  const transactions = sanitizeFinanceTransactions(rows);
+  if (transactions.length !== rows.length) {
+    throw new Error("Finance data returned from the server contains invalid transactions.");
+  }
+
+  const seenIds = new Set();
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const id = typeof row?.id === "string" ? row.id : "";
+    if (
+      !id ||
+      id.trim() !== id ||
+      id.length > 120 ||
+      seenIds.has(id) ||
+      transactions[index].id !== id ||
+      !isCanonicalFinanceTransaction(row, transactions[index])
+    ) {
+      throw new Error(
+        "Finance data returned from the server contains a non-canonical or invalid transaction.",
+      );
+    }
+    seenIds.add(id);
+  }
+
+  return transactions;
+}
+
+function loadFinanceTransactionsForUser(userId) {
+  financeTransactions = [];
+  const storageKey = getFinanceUserStorageKey(userId);
+  let rawValue;
+  try {
+    rawValue = localStorage.getItem(storageKey);
+  } catch (error) {
+    console.error("Failed to load user finance cache:", error);
+    return false;
+  }
+
+  if (rawValue === null) return false;
+
+  try {
+    const cached = JSON.parse(rawValue);
+    financeTransactions = validateCloudFinanceTransactions(cached);
+    return true;
+  } catch (error) {
+    console.error("Failed to validate user finance cache:", error);
+    return false;
+  }
+}
+
+async function initializeFinanceCloudData() {
+  let initializationGeneration = ++financeInitializationGeneration;
+  let userCacheLoaded = false;
+  let capturedUserId = null;
+  let capturedContextVersion = null;
+  try {
+    renderFinanceDashboard();
+
+    const {
+      data: { user },
+      error: userError,
+    } = await supabaseClient.auth.getUser();
+
+    if (userError) throw userError;
+    if (!user?.id) {
+      if (financeActiveUserId) {
+        handleFinanceAuthStateChange(null);
+      }
+      return false;
+    }
+
+    if (initializationGeneration !== financeInitializationGeneration) {
+      return false;
+    }
+
+    if (!financeActiveUserId) {
+      handleFinanceAuthStateChange(user.id);
+      initializationGeneration = financeInitializationGeneration;
+    } else if (financeActiveUserId !== user.id) {
+      return false;
+    }
+
+    capturedUserId = user.id;
+    capturedContextVersion = financeContextVersion;
+    if (
+      initializationGeneration !== financeInitializationGeneration ||
+      !isFinanceContextCurrent(capturedUserId, capturedContextVersion)
+    ) {
+      return false;
+    }
+
+    userCacheLoaded = loadFinanceTransactionsForUser(capturedUserId);
+    if (
+      initializationGeneration !== financeInitializationGeneration ||
+      !isFinanceContextCurrent(capturedUserId, capturedContextVersion)
+    ) {
+      return false;
+    }
+    renderFinanceDashboard();
+
+    const { data, error } = await supabaseClient
+      .from("finance_transactions")
+      .select("id,type,amount,category,date,description")
+      .eq("user_id", capturedUserId)
+      .order("date", { ascending: false });
+
+    if (error) throw error;
+    if (
+      initializationGeneration !== financeInitializationGeneration ||
+      !isFinanceContextCurrent(capturedUserId, capturedContextVersion)
+    ) {
+      return false;
+    }
+
+    const transactions = validateCloudFinanceTransactions(data);
+    if (
+      initializationGeneration !== financeInitializationGeneration ||
+      !isFinanceContextCurrent(capturedUserId, capturedContextVersion)
+    ) {
+      return false;
+    }
+
+    financeTransactions = transactions;
+
+    if (
+      !saveFinanceTransactions(
+        capturedUserId,
+        transactions,
+        capturedContextVersion,
+      )
+    ) {
+      if (typeof showToast === "function") {
+        showToast("Finance data loaded, but the local cache could not be saved.", "error");
+      }
+    }
+
+    renderFinanceDashboard();
+    return true;
+  } catch (error) {
+    if (
+      initializationGeneration !== financeInitializationGeneration ||
+      (capturedUserId &&
+        !isFinanceContextCurrent(capturedUserId, capturedContextVersion))
+    ) {
+      return false;
+    }
+    console.error("Finance cloud initialization failed:", error);
+    if (typeof showToast === "function") {
+      showToast(`Could not load Finance data: ${error.message || error}`, "error");
+    }
+    if (userCacheLoaded) renderFinanceDashboard();
+    return false;
+  }
 }
 
 function addFinanceAmounts(total, amount) {
@@ -368,8 +566,15 @@ function renderFinanceDashboard() {
 }
 
 function openTransactionModal() {
-  if (!financeModal) return;
+  if (
+    !financeModal ||
+    financeTransactionSubmissionPending ||
+    financeDeletePending
+  ) {
+    return;
+  }
   editingTransactionId = null;
+  pendingFinanceTransactionId = null;
   financeForm?.reset();
   updateFinanceCategoryOptions();
   setTransactionModalMode(false);
@@ -391,7 +596,14 @@ function setTransactionModalMode(isEditing) {
 
 function openEditTransactionModal(id) {
   const transaction = financeTransactions.find((item) => item.id === id);
-  if (!financeModal || !transaction) return;
+  if (
+    !financeModal ||
+    !transaction ||
+    financeTransactionSubmissionPending ||
+    financeDeletePending
+  ) {
+    return;
+  }
   editingTransactionId = transaction.id;
   document
     .querySelectorAll('input[name="transaction-type"]')
@@ -411,20 +623,37 @@ function openEditTransactionModal(id) {
   document.getElementById("transaction-amount").focus();
 }
 
-function closeTransactionModal() {
-  if (!financeModal) return;
+function closeTransactionModal(force = false) {
+  if (
+    !financeModal ||
+    (financeTransactionSubmissionPending && force !== true)
+  ) {
+    return;
+  }
   financeModal.classList.remove("is-open");
   financeModal.setAttribute("aria-hidden", "true");
   document.body.classList.remove("modal-open");
   financeForm?.reset();
   updateFinanceCategoryOptions();
   editingTransactionId = null;
+  if (!financeTransactionSubmissionPending) {
+    pendingFinanceTransactionId = null;
+    pendingFinanceTransactionUserId = null;
+    pendingFinanceTransactionContextVersion = null;
+  }
   setTransactionModalMode(false);
 }
 
 function openFinanceDeleteModal(id) {
   const transaction = financeTransactions.find((item) => item.id === id);
-  if (!financeDeleteModal || !transaction) return;
+  if (
+    !financeDeleteModal ||
+    !transaction ||
+    financeTransactionSubmissionPending ||
+    financeDeletePending
+  ) {
+    return;
+  }
   financePendingDeleteId = transaction.id;
   financeDeleteReturnFocus = document.activeElement;
   const title = transaction.description || transaction.category;
@@ -439,8 +668,8 @@ function openFinanceDeleteModal(id) {
   document.getElementById("cancel-finance-delete")?.focus();
 }
 
-function closeFinanceDeleteModal() {
-  if (!financeDeleteModal) return;
+function closeFinanceDeleteModal(force = false) {
+  if (!financeDeleteModal || (financeDeletePending && force !== true)) return;
   financeDeleteModal.classList.remove("is-open");
   financeDeleteModal.setAttribute("aria-hidden", "true");
   document.body.classList.remove("modal-open");
@@ -450,35 +679,192 @@ function closeFinanceDeleteModal() {
   if (returnFocus instanceof HTMLElement) returnFocus.focus();
 }
 
-function confirmFinanceDelete() {
-  const id = financePendingDeleteId;
-  if (!id) return;
+async function confirmFinanceDelete() {
+  if (financeDeletePending) return;
+  const transactionIdToDelete = financePendingDeleteId;
+  if (!transactionIdToDelete) return;
   if (financeStorageNeedsRecovery) {
     notifyFinanceStorageRecovery();
     return;
   }
-  const transactionIndex = financeTransactions.findIndex(
-    (item) => item.id === id,
+  if (!financeActiveUserId) {
+    const message =
+      "Finance is not connected to an authenticated user. Please try again.";
+    console.error(message);
+    if (typeof showToast === "function") {
+      showToast(message, "error");
+    }
+    return;
+  }
+  const userIdToDelete = financeActiveUserId;
+  const contextVersionToDelete = financeContextVersion;
+  const deleteOperationToken = createFinanceOperationToken();
+  const transactionExists = financeTransactions.some(
+    (item) => item.id === transactionIdToDelete,
   );
-  if (transactionIndex === -1) {
+  if (!transactionExists) {
     closeFinanceDeleteModal();
     return;
   }
-  const previousTransactions = financeTransactions;
-  financeTransactions = financeTransactions.filter(
-    (transaction) => transaction.id !== id,
-  );
-  if (!saveFinanceTransactions()) {
-    financeTransactions = previousTransactions;
-    notifyFinanceSaveFailure();
-    return;
+
+  const confirmButton = document.getElementById("confirm-finance-delete");
+  financeDeletePending = true;
+  financeDeleteOperationToken = deleteOperationToken;
+  if (confirmButton) confirmButton.disabled = true;
+
+  const completeFinanceDelete = () => {
+    financeTransactions = financeTransactions.filter(
+      (transaction) => transaction.id !== transactionIdToDelete,
+    );
+    const transactionsSnapshot = [...financeTransactions];
+    const cacheSaved = saveFinanceTransactions(
+      userIdToDelete,
+      transactionsSnapshot,
+      contextVersionToDelete,
+    );
+
+    renderFinanceDashboard();
+    closeFinanceDeleteModal(true);
+    if (typeof showToast === "function") {
+      showToast("Transaction deleted successfully.");
+    }
+    if (!cacheSaved && typeof showToast === "function") {
+      showToast(
+        "Transaction deleted from the cloud, but the local cache could not be saved.",
+        "error",
+      );
+    }
+  };
+
+  try {
+    const { data, error: deleteError } = await supabaseClient
+      .from("finance_transactions")
+      .delete()
+      .eq("id", transactionIdToDelete)
+      .eq("user_id", userIdToDelete)
+      .select("id")
+      .single();
+
+    if (deleteError) throw deleteError;
+    if (
+      !isFinanceContextCurrent(
+        userIdToDelete,
+        contextVersionToDelete,
+      ) ||
+      financeDeleteOperationToken !== deleteOperationToken
+    ) {
+      return;
+    }
+    if (data?.id !== transactionIdToDelete) {
+      throw new Error(
+        "The server returned a different transaction than the one being deleted.",
+      );
+    }
+
+    completeFinanceDelete();
+  } catch (deleteError) {
+    if (
+      !isFinanceContextCurrent(
+        userIdToDelete,
+        contextVersionToDelete,
+      ) ||
+      financeDeleteOperationToken !== deleteOperationToken
+    ) {
+      return;
+    }
+
+    let reconciledDelete = false;
+    let reconciliationError = null;
+    try {
+      const { data: existingTransaction, error: reconciliationQueryError } =
+        await supabaseClient
+          .from("finance_transactions")
+          .select("id")
+          .eq("id", transactionIdToDelete)
+          .eq("user_id", userIdToDelete)
+          .maybeSingle();
+
+      if (reconciliationQueryError) throw reconciliationQueryError;
+      if (existingTransaction && existingTransaction.id !== transactionIdToDelete) {
+        throw new Error(
+          "The server returned a different transaction during Delete reconciliation.",
+        );
+      }
+      reconciledDelete = existingTransaction === null;
+    } catch (error) {
+      reconciliationError = error;
+    }
+
+    if (
+      !isFinanceContextCurrent(
+        userIdToDelete,
+        contextVersionToDelete,
+      ) ||
+      financeDeleteOperationToken !== deleteOperationToken
+    ) {
+      return;
+    }
+
+    if (reconciledDelete) {
+      completeFinanceDelete();
+      return;
+    }
+
+    console.error("Failed to delete finance transaction:", deleteError);
+    if (typeof showToast === "function") {
+      showToast(
+        reconciliationError
+          ? `Could not confirm Delete outcome: ${reconciliationError.message || reconciliationError}`
+          : `Could not delete transaction: ${deleteError.message || deleteError}`,
+        "error",
+      );
+    }
+  } finally {
+    if (financeDeleteOperationToken === deleteOperationToken) {
+      financeDeletePending = false;
+      financeDeleteOperationToken = null;
+      if (confirmButton) confirmButton.disabled = false;
+    }
   }
-  closeFinanceDeleteModal();
-  renderFinanceDashboard();
 }
 
-function handleTransactionSubmit(event) {
+function isSameFinanceTransaction(transaction, intendedTransaction) {
+  return (
+    transaction?.id === intendedTransaction.id &&
+    transaction?.type === intendedTransaction.type &&
+    transaction?.amount === intendedTransaction.amount &&
+    transaction?.category === intendedTransaction.category &&
+    transaction?.description === intendedTransaction.description &&
+    transaction?.date === intendedTransaction.date
+  );
+}
+
+async function reconcileFinanceTransactionInsert(
+  intendedTransaction,
+  userId,
+) {
+  const { data, error } = await supabaseClient
+    .from("finance_transactions")
+    .select("id,type,amount,category,date,description")
+    .eq("id", intendedTransaction.id)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return null;
+
+  const [existingTransaction] = validateCloudFinanceTransactions([data]);
+  if (!isSameFinanceTransaction(existingTransaction, intendedTransaction)) {
+    throw new Error(
+      "The existing transaction does not match the transaction being retried.",
+    );
+  }
+  return existingTransaction;
+}
+
+async function handleTransactionSubmit(event) {
   event.preventDefault();
+  if (financeTransactionSubmissionPending) return;
   if (financeStorageNeedsRecovery) {
     notifyFinanceStorageRecovery();
     return;
@@ -514,47 +900,282 @@ function handleTransactionSubmit(event) {
   )
     .trim()
     .slice(0, 80);
-  const previousTransactions = financeTransactions;
   if (editingTransactionId === null) {
-    financeTransactions = [
-      ...financeTransactions,
-      {
-        id: `finance-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    const userIdToInsert = financeActiveUserId;
+    const contextVersionToInsert = financeContextVersion;
+    if (!userIdToInsert) {
+      if (error) {
+        error.textContent =
+          "Finance is not connected to an authenticated user. Please try again.";
+        error.hidden = false;
+      }
+      return;
+    }
+
+    if (
+      !pendingFinanceTransactionId ||
+      pendingFinanceTransactionUserId !== userIdToInsert ||
+      pendingFinanceTransactionContextVersion !== contextVersionToInsert
+    ) {
+      pendingFinanceTransactionId = `finance-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      pendingFinanceTransactionUserId = userIdToInsert;
+      pendingFinanceTransactionContextVersion = contextVersionToInsert;
+    }
+    const transaction = {
+      id: pendingFinanceTransactionId,
+      type,
+      amount,
+      category,
+      description,
+      date,
+    };
+    const submitButton = document.getElementById("submit-transaction");
+    const insertOperationToken = createFinanceOperationToken();
+    financeTransactionSubmissionPending = true;
+    financeTransactionOperationToken = insertOperationToken;
+    if (submitButton) submitButton.disabled = true;
+
+    const applyInsertedTransaction = (savedTransaction) => {
+      if (
+        !isFinanceContextCurrent(
+          userIdToInsert,
+          contextVersionToInsert,
+        ) ||
+        financeTransactionOperationToken !== insertOperationToken
+      ) {
+        return false;
+      }
+
+      financeTransactions = [...financeTransactions, savedTransaction];
+      const transactionsSnapshot = [...financeTransactions];
+      const cacheSaved = saveFinanceTransactions(
+        userIdToInsert,
+        transactionsSnapshot,
+        contextVersionToInsert,
+      );
+
+      pendingFinanceTransactionId = null;
+      pendingFinanceTransactionUserId = null;
+      pendingFinanceTransactionContextVersion = null;
+      renderFinanceDashboard();
+      closeTransactionModal(true);
+      if (typeof showToast === "function") {
+        showToast("Transaction added successfully.");
+      }
+      if (!cacheSaved && typeof showToast === "function") {
+        showToast(
+          "Transaction saved to the cloud, but the local cache could not be saved.",
+          "error",
+        );
+      }
+      return true;
+    };
+
+    try {
+      const { data, error: insertError } = await supabaseClient
+        .from("finance_transactions")
+        .insert({
+          id: transaction.id,
+          user_id: userIdToInsert,
+          type: transaction.type,
+          amount: transaction.amount,
+          category: transaction.category,
+          description: transaction.description,
+          date: transaction.date,
+        })
+        .select("id,type,amount,category,date,description")
+        .single();
+
+      if (insertError) throw insertError;
+
+      const [savedTransaction] = validateCloudFinanceTransactions([data]);
+      if (!isSameFinanceTransaction(savedTransaction, transaction)) {
+        throw new Error(
+          "The server returned a transaction that does not match the transaction being added.",
+        );
+      }
+      applyInsertedTransaction(savedTransaction);
+    } catch (insertError) {
+      if (
+        !isFinanceContextCurrent(
+          userIdToInsert,
+          contextVersionToInsert,
+        ) ||
+        financeTransactionOperationToken !== insertOperationToken
+      ) {
+        return;
+      }
+
+      let reconciledTransaction = null;
+      let reconciliationError = null;
+      try {
+        reconciledTransaction = await reconcileFinanceTransactionInsert(
+          transaction,
+          userIdToInsert,
+        );
+      } catch (error) {
+        reconciliationError = error;
+      }
+
+      if (
+        !isFinanceContextCurrent(
+          userIdToInsert,
+          contextVersionToInsert,
+        ) ||
+        financeTransactionOperationToken !== insertOperationToken
+      ) {
+        return;
+      }
+
+      if (reconciledTransaction) {
+        applyInsertedTransaction(reconciledTransaction);
+        return;
+      }
+
+      console.error("Failed to add finance transaction:", insertError);
+      if (error) {
+        error.textContent = reconciliationError
+          ? `Could not confirm transaction: ${reconciliationError.message || reconciliationError}`
+          : `Could not add transaction: ${insertError.message || insertError}. Please retry.`;
+        error.hidden = false;
+      }
+      if (typeof showToast === "function") {
+        showToast(
+          reconciliationError
+            ? `Could not confirm transaction: ${reconciliationError.message || reconciliationError}`
+            : `Could not add transaction: ${insertError.message || insertError}. Please retry.`,
+          "error",
+        );
+      }
+    } finally {
+      if (
+        financeTransactionOperationToken === insertOperationToken
+      ) {
+        financeTransactionSubmissionPending = false;
+        financeTransactionOperationToken = null;
+        if (submitButton) submitButton.disabled = false;
+      }
+    }
+    return;
+  }
+
+  if (!financeActiveUserId) {
+    if (error) {
+      error.textContent =
+        "Finance is not connected to an authenticated user. Please try again.";
+      error.hidden = false;
+    }
+    return;
+  }
+
+  const transactionIdToUpdate = editingTransactionId;
+  const userIdToUpdate = financeActiveUserId;
+  const contextVersionToUpdate = financeContextVersion;
+  const transactionExists = financeTransactions.some(
+    (transaction) => transaction.id === transactionIdToUpdate,
+  );
+  if (!transactionExists) {
+    if (error) {
+      error.textContent =
+        "The transaction could not be found. Please close the modal and try again.";
+      error.hidden = false;
+    }
+    return;
+  }
+
+  const submitButton = document.getElementById("submit-transaction");
+  const updateOperationToken = createFinanceOperationToken();
+  financeTransactionSubmissionPending = true;
+  financeTransactionOperationToken = updateOperationToken;
+  if (submitButton) submitButton.disabled = true;
+
+  try {
+    const { data, error: updateError } = await supabaseClient
+      .from("finance_transactions")
+      .update({
         type,
         amount,
         category,
         description,
         date,
-      },
-    ];
-  } else {
-    const index = financeTransactions.findIndex(
-      (transaction) => transaction.id === editingTransactionId,
-    );
-    if (index === -1) {
-      closeTransactionModal();
+      })
+      .eq("id", transactionIdToUpdate)
+      .eq("user_id", userIdToUpdate)
+      .select("id,type,amount,category,date,description")
+      .single();
+
+    if (updateError) throw updateError;
+    if (
+      !isFinanceContextCurrent(
+        userIdToUpdate,
+        contextVersionToUpdate,
+      ) ||
+      financeTransactionOperationToken !== updateOperationToken
+    ) {
       return;
     }
-    financeTransactions = financeTransactions.map((transaction, itemIndex) =>
-      itemIndex === index
-        ? {
-            ...transaction,
-            type,
-            amount,
-            category,
-            description,
-            date,
-          }
+
+    const [updatedTransaction] = validateCloudFinanceTransactions([data]);
+    if (updatedTransaction.id !== transactionIdToUpdate) {
+      throw new Error(
+        "The server returned a different transaction than the one being edited.",
+      );
+    }
+
+    financeTransactions = financeTransactions.map((transaction) =>
+      transaction.id === transactionIdToUpdate
+        ? updatedTransaction
         : transaction,
     );
+
+    const transactionsSnapshot = [...financeTransactions];
+    const cacheSaved = saveFinanceTransactions(
+      userIdToUpdate,
+      transactionsSnapshot,
+      contextVersionToUpdate,
+    );
+
+    renderFinanceDashboard();
+    closeTransactionModal(true);
+    if (typeof showToast === "function") {
+      showToast("Transaction updated successfully.");
+    }
+    if (!cacheSaved && typeof showToast === "function") {
+      showToast(
+        "Transaction updated in the cloud, but the local cache could not be saved.",
+        "error",
+      );
+    }
+  } catch (updateError) {
+    if (
+      !isFinanceContextCurrent(
+        userIdToUpdate,
+        contextVersionToUpdate,
+      ) ||
+      financeTransactionOperationToken !== updateOperationToken
+    ) {
+      return;
+    }
+    console.error("Failed to update finance transaction:", updateError);
+    if (error) {
+      error.textContent = `Could not update transaction: ${updateError.message || updateError}`;
+      error.hidden = false;
+    }
+    if (typeof showToast === "function") {
+      showToast(
+        `Could not update transaction: ${updateError.message || updateError}`,
+        "error",
+      );
+    }
+  } finally {
+    if (
+      financeTransactionOperationToken === updateOperationToken
+    ) {
+      financeTransactionSubmissionPending = false;
+      financeTransactionOperationToken = null;
+      if (submitButton) submitButton.disabled = false;
+    }
   }
-  if (!saveFinanceTransactions()) {
-    financeTransactions = previousTransactions;
-    notifyFinanceSaveFailure();
-    return;
-  }
-  renderFinanceDashboard();
-  closeTransactionModal();
 }
 
 function deleteTransaction(id) {
@@ -572,10 +1193,10 @@ function initFinanceTracker() {
     ?.addEventListener("click", openTransactionModal);
   document
     .getElementById("close-transaction-modal")
-    ?.addEventListener("click", closeTransactionModal);
+    ?.addEventListener("click", () => closeTransactionModal());
   document
     .getElementById("cancel-transaction")
-    ?.addEventListener("click", closeTransactionModal);
+    ?.addEventListener("click", () => closeTransactionModal());
   financeForm?.addEventListener("submit", handleTransactionSubmit);
   financeTypeInputs.forEach((input) =>
     input.addEventListener("change", updateFinanceCategoryOptions),
@@ -598,10 +1219,10 @@ function initFinanceTracker() {
   });
   document
     .getElementById("close-finance-delete-modal")
-    ?.addEventListener("click", closeFinanceDeleteModal);
+    ?.addEventListener("click", () => closeFinanceDeleteModal());
   document
     .getElementById("cancel-finance-delete")
-    ?.addEventListener("click", closeFinanceDeleteModal);
+    ?.addEventListener("click", () => closeFinanceDeleteModal());
   document
     .getElementById("confirm-finance-delete")
     ?.addEventListener("click", confirmFinanceDelete);
@@ -676,7 +1297,11 @@ window.FinanceTracker = {
   render: renderFinanceDashboard,
   openModal: openTransactionModal,
   closeModal: closeTransactionModal,
+  initializeCloudData: initializeFinanceCloudData,
+  handleAuthStateChange: handleFinanceAuthStateChange,
 };
+
+window.dispatchEvent(new Event("ener:finance-tracker-ready"));
 
 initFinanceTracker();
 

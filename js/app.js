@@ -51,6 +51,39 @@ const newPasswordSubmit = document.getElementById("new-password-submit");
 const newPasswordError = document.getElementById("new-password-error");
 const newPasswordSuccess = document.getElementById("new-password-success");
 
+async function initializeAuthenticatedAppData() {
+  await initializeHabitCloudData();
+
+  try {
+    if (!window.FinanceTracker?.initializeCloudData) {
+      await new Promise((resolve, reject) => {
+        let timeoutId;
+        const handleReady = () => {
+          window.clearTimeout(timeoutId);
+          resolve();
+        };
+        timeoutId = window.setTimeout(() => {
+          window.removeEventListener(
+            "ener:finance-tracker-ready",
+            handleReady,
+          );
+          reject(new Error("Timed out waiting for Finance Tracker to load."));
+        }, 10000);
+        window.addEventListener("ener:finance-tracker-ready", handleReady, {
+          once: true,
+        });
+      });
+    }
+
+    await window.FinanceTracker.initializeCloudData();
+  } catch (error) {
+    console.error("Finance initialization failed:", error);
+    if (typeof showToast === "function") {
+      showToast(`Could not initialize Finance data: ${error.message || error}`, "error");
+    }
+  }
+}
+
 async function checkExistingSession() {
   const rememberMe = localStorage.getItem("habitflow-remember-me") === "true";
 
@@ -86,7 +119,7 @@ async function checkExistingSession() {
     if (session) {
       authScreen.hidden = true;
       appShell.hidden = false;
-      await initializeHabitCloudData();
+      await initializeAuthenticatedAppData();
     } else {
       authScreen.hidden = false;
       appShell.hidden = true;
@@ -119,6 +152,7 @@ async function checkExistingSession() {
 
 supabaseClient.auth.onAuthStateChange((event, session) => {
   console.log("Auth event:", event);
+  window.FinanceTracker?.handleAuthStateChange(session?.user?.id ?? null);
 
   if (event === "PASSWORD_RECOVERY") {
     authScreen.hidden = false;
@@ -423,7 +457,7 @@ loginForm.addEventListener("submit", async (event) => {
     authScreen.hidden = true;
     appShell.hidden = false;
 
-    await initializeHabitCloudData();
+    await initializeAuthenticatedAppData();
 
     window.scrollTo(0, 0);
   } catch (error) {
@@ -451,6 +485,7 @@ async function logoutUser() {
     // Clear Remember Me state
     localStorage.removeItem("habitflow-remember-me");
     sessionStorage.removeItem("habitflow-session-only");
+    window.FinanceTracker?.handleAuthStateChange(null);
 
     // Show login screen
     appShell.hidden = true;
@@ -591,7 +626,7 @@ verificationForm.addEventListener("submit", async (event) => {
     authScreen.hidden = true;
     appShell.hidden = false;
 
-    await initializeHabitCloudData();
+    await initializeAuthenticatedAppData();
     window.scrollTo({
       top: 0,
       behavior: "instant",
